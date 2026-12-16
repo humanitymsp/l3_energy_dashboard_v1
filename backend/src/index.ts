@@ -1,847 +1,433 @@
 import express, { Request, Response } from 'express';
 import cors from 'cors';
+import cookieParser from 'cookie-parser';
 import dotenv from 'dotenv';
 import { Logger } from '@aws-lambda-powertools/logger';
+import * as queries from './local/queries';
+import { ingestReading } from './local/ingest';
+import { normalizePayload } from './local/normalize';
+import { startPoller } from './local/poller';
+import { startMqttIngestion } from './local/mqtt-ingest';
+import { startRollupScheduler } from './local/scheduler';
+import { startLaundry } from './local/laundry';
+import { createLaundryRouter } from './local/laundry/routes';
+import { createFleetRouter } from './local/fleet/routes';
+import { createAdminRouter } from './local/admin/routes';
+import { applyStoredSettings } from './local/admin/settings';
+import { installLogCapture } from './local/admin/logs';
+import { createAuthRouter } from './local/auth/routes';
+import { attachUser } from './local/auth/middleware';
+import { pruneSessions } from './local/auth/sessions';
+import { startFleetReporter } from './local/fleet/reporter';
+import { isHub, pruneHealthReports } from './local/fleet/hub';
+import { runMigrations } from './local/migrate';
+import { closePool, query, waitForDatabase } from './shared/database';
+import { stopLaundry } from './local/laundry';
+import { stopMqttIngestion } from './local/mqtt-ingest';
 
 // Load environment variables
 dotenv.config({ path: '.env.local' });
 
-const logger = new Logger({ serviceName: 'local-dev-server' });
+// Tee stdout/stderr into a ring buffer before anything logs, so the admin
+// console's log viewer has the startup sequence too.
+installLogCapture();
+
+const logger = new Logger({ serviceName: 'local-server' });
 const app = express();
 const PORT = process.env.PORT || 4000;
+const HOST = process.env.HOST || '0.0.0.0'; // bind to all interfaces so LAN devices can reach the dashboard
 
-// Middleware
-app.use(cors());
+// CORS.
+//
+// A site server is reached on the property LAN from its own origin, so it
+// needs no cross-origin access at all. A cloud-hosted frontend (Amplify) does,
+// and then the allowed origins must be listed explicitly - a wildcard would
+// let any website on the internet drive the vend and credit endpoints using a
+// visitor's browser.
+const allowedOrigins = (process.env.CORS_ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
+if (allowedOrigins.length > 0) {
+  app.use(cors({ origin: allowedOrigins, credentials: true }));
+  logger.info('CORS restricted', { allowedOrigins });
+} else if (process.env.NODE_ENV === 'production') {
+  // Same-origin only. nginx proxies /api on the site server, so this is the
+  // correct default for an on-prem deployment.
+  app.use(cors({ origin: false }));
+  logger.info('CORS disabled (same-origin only) - set CORS_ALLOWED_ORIGINS to allow a remote frontend');
+} else {
+  app.use(cors());
+  logger.warn('CORS is open - development default');
+}
+
 app.use(express.json());
+app.use(cookieParser());
+
+// Resolve the session cookie (if any) on every request so downstream handlers
+// and the audit log can attribute actions to a person rather than a key.
+app.use(attachUser);
 
 // Root endpoint
 app.get('/', (_req: Request, res: Response) => {
   res.json({
-    name: 'Energy Dashboard API',
+    name: 'Energy Dashboard API (local)',
     version: '1.0.0',
     status: 'running',
     endpoints: {
       health: '/health',
+      ingest: 'POST /api/ingest',
       properties: '/api/properties',
       buildings: '/api/buildings/:propertyId',
-      units: '/api/units/:buildingId',
+      units: '/api/units',
+      devices: '/api/devices',
       usage: '/api/usage',
       anomalies: '/api/anomalies',
       alerts: '/api/alerts',
-      unifi: '/api/unifi',
+      laundry: {
+        overview: '/api/laundry/overview',
+        machines: '/api/laundry/machines',
+        models: '/api/laundry/models',
+        cycles: '/api/laundry/cycles',
+        vends: '/api/laundry/vends',
+        revenue: '/api/laundry/revenue',
+        accounts: '/api/laundry/accounts',
+        purchase: 'POST /api/laundry/credits/purchase',
+        vend: 'POST /api/laundry/vend',
+      },
     },
-    documentation: 'See README.md for full API documentation',
+    documentation: 'See LOCAL_DEVELOPMENT.md',
   });
 });
 
-// Health check endpoint
-app.get('/health', (_req: Request, res: Response) => {
-  res.json({ 
-    status: 'healthy',
+// Liveness vs readiness are separated on purpose.
+//
+//   /health  - "is this process working?" Used by the container healthcheck
+//              and by the autoheal watchdog, so it must return non-2xx when
+//              the process is genuinely unable to serve.
+//   /ready   - "should traffic be sent here?" Also false while shutting down,
+//              so a load balancer or watchdog stops using us before we close.
+let shuttingDown = false;
+
+app.get('/health', async (_req: Request, res: Response) => {
+  let dbConnected = false;
+  try {
+    await query('SELECT 1');
+    dbConnected = true;
+  } catch (error) {
+    logger.warn('Database health check failed', { error });
+  }
+
+  // Non-2xx when the database is unreachable: a process that cannot reach its
+  // database cannot do anything useful, and the watchdog should restart it
+  // rather than leave it serving errors indefinitely.
+  res.status(dbConnected && !shuttingDown ? 200 : 503).json({
+    status: shuttingDown ? 'shutting_down' : dbConnected ? 'healthy' : 'degraded',
+    database: dbConnected ? 'connected' : 'unreachable',
+    uptime_seconds: Math.round(process.uptime()),
     timestamp: new Date().toISOString(),
-    environment: process.env.NODE_ENV || 'development'
+    environment: process.env.NODE_ENV || 'development',
   });
 });
 
-// Mock data (mutable for admin CRUD)
-let mockProperties: any[] = [
-  {
-    id: 'prop-001',
-    name: 'Sunset Apartments',
-    address: '123 NW 23rd Ave, Portland, OR 97210',
-    units_count: 48,
-    buildings_count: 2,
-    active_alerts: 4,
-    total_electric_kwh: 12450,
-    total_water_gallons: 45600,
-    occupied_units: 44,
-    vacant_units: 4,
-    monthly_electric_cost: 1867.50,
-    monthly_water_cost: 684.00,
-    cost_per_unit_electric: 42.44,
-    cost_per_unit_water: 15.55,
-    leak_alerts_prevented: 3,
-    estimated_savings_ytd: 4250.00,
-    avg_response_time_hours: 2.3,
-    water_efficiency_score: 87,
-    electric_efficiency_score: 82,
-    shelly_devices: 50,
-    ecodirect_sensors: 50,
-    devices_online: 98,
-    devices_total: 100,
-  },
-  {
-    id: 'prop-002',
-    name: 'Riverside Complex',
-    address: '456 SE Hawthorne Blvd, Portland, OR 97214',
-    units_count: 72,
-    buildings_count: 3,
-    active_alerts: 2,
-    total_electric_kwh: 18920,
-    total_water_gallons: 68400,
-    occupied_units: 68,
-    vacant_units: 4,
-    monthly_electric_cost: 2838.00,
-    monthly_water_cost: 1026.00,
-    cost_per_unit_electric: 41.75,
-    cost_per_unit_water: 15.09,
-    leak_alerts_prevented: 5,
-    estimated_savings_ytd: 6890.00,
-    avg_response_time_hours: 1.8,
-    water_efficiency_score: 91,
-    electric_efficiency_score: 85,
-    shelly_devices: 75,
-    ecodirect_sensors: 75,
-    devices_online: 148,
-    devices_total: 150,
-  },
-  {
-    id: 'prop-003',
-    name: 'Oakwood Terrace',
-    address: '789 NE Alberta St, Portland, OR 97211',
-    units_count: 36,
-    buildings_count: 2,
-    active_alerts: 1,
-    total_electric_kwh: 9340,
-    total_water_gallons: 34200,
-    occupied_units: 35,
-    vacant_units: 1,
-    monthly_electric_cost: 1401.00,
-    monthly_water_cost: 513.00,
-    cost_per_unit_electric: 40.03,
-    cost_per_unit_water: 14.64,
-    leak_alerts_prevented: 2,
-    estimated_savings_ytd: 2890.00,
-    avg_response_time_hours: 1.5,
-    water_efficiency_score: 89,
-    electric_efficiency_score: 88,
-    shelly_devices: 38,
-    ecodirect_sensors: 38,
-    devices_online: 75,
-    devices_total: 76,
-  },
-  {
-    id: 'prop-004',
-    name: 'Pearl District Lofts',
-    address: '321 NW 10th Ave, Portland, OR 97209',
-    units_count: 54,
-    buildings_count: 1,
-    active_alerts: 3,
-    total_electric_kwh: 14680,
-    total_water_gallons: 51300,
-    occupied_units: 52,
-    vacant_units: 2,
-    monthly_electric_cost: 2202.00,
-    monthly_water_cost: 769.50,
-    cost_per_unit_electric: 42.35,
-    cost_per_unit_water: 14.81,
-    leak_alerts_prevented: 4,
-    estimated_savings_ytd: 5340.00,
-    avg_response_time_hours: 2.1,
-    water_efficiency_score: 85,
-    electric_efficiency_score: 83,
-    shelly_devices: 55,
-    ecodirect_sensors: 55,
-    devices_online: 108,
-    devices_total: 110,
-  },
-];
+app.get('/ready', async (_req: Request, res: Response) => {
+  if (shuttingDown) {
+    return res.status(503).json({ ready: false, reason: 'shutting_down' });
+  }
+  try {
+    await query('SELECT 1');
+    return res.json({ ready: true });
+  } catch {
+    return res.status(503).json({ ready: false, reason: 'database_unreachable' });
+  }
+});
 
-// Shelly and Dragino device inventory
-// Each unit has: 1 Shelly EM (electric) + 1 Dragino (water)
-// Each building has: 1 Shelly Pro 3EM (main panel) + 1 Dragino (main water line)
-let mockDevices: any[] = [
-  // Building-level Shelly Pro 3EM devices (3-phase monitoring)
-  {
-    id: 'shelly-main-001',
-    property_id: 'prop-001',
-    building_id: 'bldg-001',
-    type: 'shelly_pro_3em',
-    name: 'Sunset Apartments - Building A Main Panel',
-    location: 'Electrical Room',
-    status: 'online',
-    current_power_kw: 28.4,
-    voltage_l1: 120.2,
-    voltage_l2: 119.8,
-    voltage_l3: 120.5,
-    power_factor: 0.92,
-    total_kwh_today: 356.8,
-    last_reading: new Date().toISOString(),
-  },
-  {
-    id: 'shelly-main-002',
-    property_id: 'prop-001',
-    building_id: 'bldg-002',
-    type: 'shelly_pro_3em',
-    name: 'Sunset Apartments - Building B Main Panel',
-    location: 'Electrical Room',
-    status: 'online',
-    current_power_kw: 32.2,
-    voltage_l1: 119.9,
-    voltage_l2: 120.3,
-    voltage_l3: 120.1,
-    power_factor: 0.89,
-    total_kwh_today: 398.3,
-    last_reading: new Date().toISOString(),
-  },
-  {
-    id: 'shelly-main-003',
-    property_id: 'prop-002',
-    building_id: 'bldg-003',
-    type: 'shelly_pro_3em',
-    name: 'Riverside Complex - Building C Main Panel',
-    location: 'Electrical Room',
-    status: 'online',
-    current_power_kw: 42.8,
-    voltage_l1: 120.1,
-    voltage_l2: 119.7,
-    voltage_l3: 120.4,
-    power_factor: 0.91,
-    total_kwh_today: 512.6,
-    last_reading: new Date().toISOString(),
-  },
-  
-  // Unit-level Shelly EM devices (sample units shown)
-  {
-    id: 'shelly-unit-101',
-    property_id: 'prop-001',
-    building_id: 'bldg-001',
-    unit_id: 'unit-101',
-    type: 'shelly_em',
-    name: 'Unit 101 - Electric Monitor',
-    location: 'Unit Breaker Panel',
-    status: 'online',
-    current_power_kw: 0.8,
-    total_kwh_today: 12.4,
-    last_reading: new Date().toISOString(),
-  },
-  {
-    id: 'shelly-unit-102',
-    property_id: 'prop-001',
-    building_id: 'bldg-001',
-    unit_id: 'unit-102',
-    type: 'shelly_em',
-    name: 'Unit 102 - Electric Monitor',
-    location: 'Unit Breaker Panel',
-    status: 'online',
-    current_power_kw: 1.2,
-    total_kwh_today: 15.8,
-    last_reading: new Date().toISOString(),
-  },
-  {
-    id: 'shelly-unit-103',
-    property_id: 'prop-001',
-    building_id: 'bldg-001',
-    unit_id: 'unit-103',
-    type: 'shelly_em',
-    name: 'Unit 103 - Electric Monitor',
-    location: 'Unit Breaker Panel',
-    status: 'online',
-    current_power_kw: 2.1,
-    total_kwh_today: 18.2,
-    last_reading: new Date().toISOString(),
-  },
-  {
-    id: 'shelly-unit-205',
-    property_id: 'prop-001',
-    building_id: 'bldg-001',
-    unit_id: 'unit-205',
-    type: 'shelly_em',
-    name: 'Unit 205 - Electric Monitor',
-    location: 'Unit Breaker Panel',
-    status: 'online',
-    current_power_kw: 4.2,
-    total_kwh_today: 28.9,
-    alert: 'High usage detected - 45% above baseline',
-    last_reading: new Date().toISOString(),
-  },
-  {
-    id: 'shelly-unit-304',
-    property_id: 'prop-002',
-    building_id: 'bldg-003',
-    unit_id: 'unit-304',
-    type: 'shelly_em',
-    name: 'Unit 304 - Electric Monitor',
-    location: 'Unit Breaker Panel',
-    status: 'online',
-    current_power_kw: 1.8,
-    total_kwh_today: 16.4,
-    last_reading: new Date().toISOString(),
-  },
-  {
-    id: 'shelly-unit-412',
-    property_id: 'prop-001',
-    building_id: 'bldg-002',
-    unit_id: 'unit-412',
-    type: 'shelly_em',
-    name: 'Unit 412 - Electric Monitor',
-    location: 'Unit Breaker Panel',
-    status: 'online',
-    current_power_kw: 0.6,
-    total_kwh_today: 8.2,
-    alert: 'Usage in vacant unit',
-    last_reading: new Date().toISOString(),
-  },
-  
-  // Building-level Ecodirect water sensors (main lines)
-  {
-    id: 'ecodirect-main-001',
-    property_id: 'prop-001',
-    building_id: 'bldg-001',
-    type: 'ecodirect_water',
-    name: 'Sunset Apartments - Building A Main Water Line',
-    location: 'Mechanical Room',
-    status: 'online',
-    current_flow_gpm: 12.4,
-    total_gallons_today: 2840,
-    pressure_psi: 62,
-    temperature_f: 58,
-    last_reading: new Date().toISOString(),
-  },
-  {
-    id: 'ecodirect-main-002',
-    property_id: 'prop-001',
-    building_id: 'bldg-002',
-    type: 'ecodirect_water',
-    name: 'Sunset Apartments - Building B Main Water Line',
-    location: 'Mechanical Room',
-    status: 'online',
-    current_flow_gpm: 14.8,
-    total_gallons_today: 3120,
-    pressure_psi: 64,
-    temperature_f: 59,
-    last_reading: new Date().toISOString(),
-  },
-  {
-    id: 'ecodirect-main-003',
-    property_id: 'prop-002',
-    building_id: 'bldg-003',
-    type: 'ecodirect_water',
-    name: 'Riverside Complex - Building C Main Water Line',
-    location: 'Mechanical Room',
-    status: 'online',
-    current_flow_gpm: 18.2,
-    total_gallons_today: 4280,
-    pressure_psi: 65,
-    temperature_f: 57,
-    last_reading: new Date().toISOString(),
-  },
-  
-  // Unit-level Ecodirect water sensors (sample units shown)
-  {
-    id: 'ecodirect-unit-101',
-    property_id: 'prop-001',
-    building_id: 'bldg-001',
-    unit_id: 'unit-101',
-    type: 'ecodirect_water',
-    name: 'Unit 101 - Water Monitor',
-    location: 'Unit Water Closet',
-    status: 'online',
-    current_flow_gpm: 2.1,
-    total_gallons_today: 45,
-    pressure_psi: 58,
-    alert: 'Leak detected - high flow in vacant unit',
-    last_reading: new Date().toISOString(),
-  },
-  {
-    id: 'ecodirect-unit-102',
-    property_id: 'prop-001',
-    building_id: 'bldg-001',
-    unit_id: 'unit-102',
-    type: 'ecodirect_water',
-    name: 'Unit 102 - Water Monitor',
-    location: 'Unit Water Closet',
-    status: 'online',
-    current_flow_gpm: 0.0,
-    total_gallons_today: 62,
-    pressure_psi: 59,
-    last_reading: new Date().toISOString(),
-  },
-  {
-    id: 'ecodirect-unit-103',
-    property_id: 'prop-001',
-    building_id: 'bldg-001',
-    unit_id: 'unit-103',
-    type: 'ecodirect_water',
-    name: 'Unit 103 - Water Monitor',
-    location: 'Unit Water Closet',
-    status: 'online',
-    current_flow_gpm: 1.2,
-    total_gallons_today: 78,
-    pressure_psi: 60,
-    last_reading: new Date().toISOString(),
-  },
-  {
-    id: 'ecodirect-unit-205',
-    property_id: 'prop-001',
-    building_id: 'bldg-001',
-    unit_id: 'unit-205',
-    type: 'ecodirect_water',
-    name: 'Unit 205 - Water Monitor',
-    location: 'Unit Water Closet',
-    status: 'online',
-    current_flow_gpm: 0.0,
-    total_gallons_today: 94,
-    pressure_psi: 58,
-    last_reading: new Date().toISOString(),
-  },
-  {
-    id: 'ecodirect-unit-304',
-    property_id: 'prop-002',
-    building_id: 'bldg-003',
-    unit_id: 'unit-304',
-    type: 'ecodirect_water',
-    name: 'Unit 304 - Water Monitor',
-    location: 'Unit Water Closet',
-    status: 'online',
-    current_flow_gpm: 0.3,
-    total_gallons_today: 324,
-    pressure_psi: 59,
-    alert: 'Continuous flow detected - possible running toilet',
-    last_reading: new Date().toISOString(),
-  },
-  {
-    id: 'ecodirect-unit-412',
-    property_id: 'prop-001',
-    building_id: 'bldg-002',
-    unit_id: 'unit-412',
-    type: 'ecodirect_water',
-    name: 'Unit 412 - Water Monitor',
-    location: 'Unit Water Closet',
-    status: 'online',
-    current_flow_gpm: 0.4,
-    total_gallons_today: 12,
-    pressure_psi: 61,
-    alert: 'Usage in vacant unit',
-    last_reading: new Date().toISOString(),
-  },
-  {
-    id: 'ecodirect-irrigation-001',
-    property_id: 'prop-002',
-    building_id: 'bldg-003',
-    type: 'ecodirect_water',
-    name: 'Riverside Complex - Irrigation System',
-    location: 'Irrigation Control Room',
-    status: 'online',
-    current_flow_gpm: 12.8,
-    total_gallons_today: 2840,
-    pressure_psi: 65,
-    alert: 'Usage 180% above baseline - possible broken sprinkler',
-    last_reading: new Date().toISOString(),
-  },
-];
+// Ingestion endpoint for anything pushing data in (MQTT bridges, Home
+// Assistant automations, Leviton webhooks, manual test readings, etc).
+// Real Shelly/Ecodirect/UniFi devices are polled directly - see local/poller.ts.
+app.post('/api/ingest', async (req: Request, res: Response) => {
+  try {
+    const reading = normalizePayload(req.body);
+    await ingestReading(reading);
+    res.status(201).json({ ingested: true });
+  } catch (error) {
+    logger.error('Ingestion failed', { error });
+    res.status(400).json({ error: error instanceof Error ? error.message : 'Ingestion failed' });
+  }
+});
 
-let mockBuildings: any[] = [
-  { id: 'bldg-001', property_id: 'prop-001', name: 'Building A', address: '123 NW 23rd Ave, Building A', floor_count: 4, unit_count: 24, active_alerts: 2, total_electric_kwh: 6200, total_water_gallons: 22800, occupied_units: 22, vacant_units: 2 },
-  { id: 'bldg-002', property_id: 'prop-001', name: 'Building B', address: '123 NW 23rd Ave, Building B', floor_count: 4, unit_count: 24, active_alerts: 1, total_electric_kwh: 6250, total_water_gallons: 22800, occupied_units: 22, vacant_units: 2 },
-  { id: 'bldg-003', property_id: 'prop-002', name: 'Building C', address: '456 SE Hawthorne Blvd, Building C', floor_count: 6, unit_count: 72, active_alerts: 2, total_electric_kwh: 18920, total_water_gallons: 68400, occupied_units: 68, vacant_units: 4 },
-];
+// Laundry: credit purchase -> vend signal -> cycle tracking.
+// See local/laundry/routes.ts for the endpoint list.
+app.use('/api/laundry', createLaundryRouter());
 
-const mockAlerts = [
-  {
-    id: 'alert-001',
-    property_id: 'prop-001',
-    building_id: 'bldg-001',
-    unit_id: 'unit-101',
-    type: 'leak_detection',
-    severity: 'critical',
-    title: 'Critical Water Leak Detected',
-    message: 'Unit 101: Ecodirect sensor (ecodirect-002) detected water flow spike of 320% in vacant unit. Current flow: 2.1 GPM. UniFi leak sensor confirmed water presence under kitchen sink. Estimated loss: 450 gallons in 2 hours.',
-    status: 'active',
-    created_at: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
-    sources: ['ecodirect_water_sensor', 'unifi_leak_sensor', 'occupancy_sensor'],
-    device_id: 'ecodirect-002',
-    device_name: 'Unit 101 - Water Monitor',
-    estimated_cost: 285.50,
-    gallons_lost: 450,
-  },
-  {
-    id: 'alert-002',
-    property_id: 'prop-001',
-    building_id: 'bldg-001',
-    unit_id: 'unit-205',
-    type: 'high_usage',
-    severity: 'high',
-    title: 'Abnormal Electric Usage Pattern',
-    message: 'Unit 205: Shelly EM monitor (shelly-004) reporting 45% above baseline for 3 consecutive days. Current draw: 4.2 kW. Peak usage at 2-4 AM (28.9 kWh today) suggests possible unauthorized equipment or appliance malfunction.',
-    status: 'active',
-    created_at: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
-    sources: ['shelly_em', 'smart_plug_monitoring'],
-    device_id: 'shelly-004',
-    device_name: 'Unit 205 - Electric Monitor',
-    estimated_cost: 127.80,
-    kwh_over_baseline: 156,
-  },
-  {
-    id: 'alert-003',
-    property_id: 'prop-002',
-    building_id: 'bldg-003',
-    unit_id: 'unit-304',
-    type: 'continuous_flow',
-    severity: 'high',
-    title: 'Continuous Water Flow Detected',
-    message: 'Unit 304: Ecodirect sensor (ecodirect-003) detected constant water flow for 18 hours. Flow rate: 0.3 GPM. Total today: 324 gallons. Likely running toilet or slow leak. Tenant notified.',
-    status: 'active',
-    created_at: new Date(Date.now() - 6 * 60 * 60 * 1000).toISOString(),
-    sources: ['ecodirect_water_sensor', 'flow_analysis'],
-    device_id: 'ecodirect-003',
-    device_name: 'Unit 304 - Water Monitor',
-    estimated_cost: 42.30,
-    gallons_lost: 324,
-  },
-  {
-    id: 'alert-004',
-    property_id: 'prop-001',
-    building_id: 'bldg-002',
-    unit_id: 'unit-412',
-    type: 'vacancy_usage',
-    severity: 'medium',
-    title: 'Usage in Vacant Unit',
-    message: 'Unit 412: Marked vacant for 14 days but Shelly EM showing daily electric usage (avg 8 kWh/day) and Ecodirect showing water usage (avg 12 gallons/day). No motion detected by UniFi sensors.',
-    status: 'active',
-    created_at: new Date(Date.now() - 8 * 60 * 60 * 1000).toISOString(),
-    sources: ['ecodirect_water_sensor', 'shelly_em', 'unifi_motion_sensor'],
-    estimated_cost: 38.50,
-  },
-  {
-    id: 'alert-005',
-    property_id: 'prop-002',
-    building_id: 'bldg-003',
-    unit_id: null,
-    type: 'common_area_spike',
-    severity: 'medium',
-    title: 'Common Area Water Spike',
-    message: 'Building 3 Irrigation: Ecodirect sensor (ecodirect-004) showing 180% increase vs. last week. Current flow: 12.8 GPM. Total today: 2,840 gallons. Possible broken sprinkler head or zone valve stuck open.',
-    status: 'active',
-    created_at: new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString(),
-    sources: ['ecodirect_irrigation_sensor', 'flow_analysis'],
-    device_id: 'ecodirect-004',
-    device_name: 'Building 3 - Irrigation',
-    estimated_cost: 156.20,
-    gallons_over_baseline: 1240,
-  },
-];
+// Fleet health. On a site server this exposes /local-health only; on the admin
+// hub (FLEET_ROLE=hub) it also serves the cross-property dashboard.
+app.use('/api/fleet', createFleetRouter());
 
-const mockUniFiDevices = [
-  {
-    id: 'cam-001',
-    name: 'Lobby Camera',
-    type: 'camera',
-    location: { propertyId: 'prop-001', buildingId: 'bldg-001', zone: 'lobby' },
-    status: 'online',
-    lastSeen: new Date().toISOString(),
-  },
-  {
-    id: 'leak-001',
-    name: 'Unit 101 - Kitchen Sink',
-    type: 'leak_sensor',
-    location: { propertyId: 'prop-001', buildingId: 'bldg-001', unitId: 'unit-101', zone: 'kitchen' },
-    status: 'online',
-    batteryLevel: 85,
-    lastSeen: new Date().toISOString(),
-    currentState: { leakDetected: true },
-  },
-  {
-    id: 'leak-002',
-    name: 'Unit 205 - Water Heater',
-    type: 'leak_sensor',
-    location: { propertyId: 'prop-001', buildingId: 'bldg-001', unitId: 'unit-205', zone: 'utility_closet' },
-    status: 'online',
-    batteryLevel: 92,
-    lastSeen: new Date().toISOString(),
-  },
-  {
-    id: 'contact-001',
-    name: 'Unit 305 - Front Door',
-    type: 'contact_sensor',
-    location: { propertyId: 'prop-001', buildingId: 'bldg-001', unitId: 'unit-305', zone: 'entry' },
-    status: 'online',
-    batteryLevel: 78,
-    lastSeen: new Date().toISOString(),
-    currentState: { contactState: 'closed' },
-  },
-  {
-    id: 'motion-001',
-    name: 'Hallway Motion Sensor',
-    type: 'motion_sensor',
-    location: { propertyId: 'prop-001', buildingId: 'bldg-001', zone: 'hallway_2nd_floor' },
-    status: 'online',
-    batteryLevel: 65,
-    lastSeen: new Date().toISOString(),
-  },
-  {
-    id: 'temp-001',
-    name: 'Unit 101 - Living Room',
-    type: 'temperature_sensor',
-    location: { propertyId: 'prop-001', buildingId: 'bldg-001', unitId: 'unit-101', zone: 'living_room' },
-    status: 'online',
-    batteryLevel: 88,
-    lastSeen: new Date().toISOString(),
-    currentState: { temperature: 72, humidity: 45 },
-  },
-];
+// Authentication and user management.
+app.use('/api/auth', createAuthRouter());
 
-const mockCorrelatedEvents = [
-  {
-    id: 'corr-001',
-    type: 'leak_detection_confirmed',
-    severity: 'critical',
-    title: 'Leak Detection Confirmed - Unit 101',
-    message: 'UniFi leak sensor triggered with concurrent 300% water usage spike. Immediate action required.',
-    sources: ['unifi_leak_sensor', 'water_meter', 'unifi_camera'],
-    timestamp: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
-    location: {
-      propertyName: 'Sunset Apartments',
-      buildingName: 'Building A',
-      unitNumber: '101',
-    },
-  },
-  {
-    id: 'corr-002',
-    type: 'vacant_unit_usage',
-    severity: 'high',
-    title: 'Usage in Vacant Unit - Unit 405',
-    message: 'No motion detected for 7 days but water usage continues. Possible leak or unauthorized occupancy.',
-    sources: ['unifi_motion_sensor', 'water_meter', 'unifi_access'],
-    timestamp: new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString(),
-    location: {
-      propertyName: 'Riverside Complex',
-      buildingName: 'Building C',
-      unitNumber: '405',
-    },
-  },
-];
+// Admin console: configuration, certificates, services, audit.
+// Fails closed when ADMIN_API_KEY is unset.
+app.use('/api/admin', createAdminRouter());
 
-// API routes - Import Lambda handlers and adapt them for Express
 app.get('/api/properties', async (_req: Request, res: Response) => {
   try {
-    res.json(mockProperties);
+    res.json(await queries.getProperties());
   } catch (error) {
     logger.error('Error fetching properties', { error });
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-app.get('/api/alerts', async (_req: Request, res: Response) => {
-  try {
-    res.json({ alerts: mockAlerts });
-  } catch (error) {
-    logger.error('Error fetching alerts', { error });
-    res.status(500).json({ error: 'Internal server error' });
-  }
-});
-
-app.get('/api/unifi/devices', async (_req: Request, res: Response) => {
-  try {
-    res.json(mockUniFiDevices);
-  } catch (error) {
-    logger.error('Error fetching UniFi devices', { error });
-    res.status(500).json({ error: 'Internal server error' });
-  }
-});
-
-app.get('/api/unifi/correlated-events', async (_req: Request, res: Response) => {
-  try {
-    res.json(mockCorrelatedEvents);
-  } catch (error) {
-    logger.error('Error fetching correlated events', { error });
-    res.status(500).json({ error: 'Internal server error' });
-  }
-});
-
-// Generate mock usage data for charts (last 30 days)
-app.get('/api/usage', async (req: Request, res: Response) => {
-  try {
-    const { metricType = 'electric_kwh' } = req.query;
-    
-    const days = 30;
-    const usage = [];
-    const now = new Date();
-    
-    for (let i = days - 1; i >= 0; i--) {
-      const date = new Date(now);
-      date.setDate(date.getDate() - i);
-      
-      // Generate realistic usage patterns
-      const baseValue = metricType === 'electric_kwh' ? 450 : 1500; // kWh or gallons
-      const variance = baseValue * 0.15;
-      const weekendMultiplier = date.getDay() === 0 || date.getDay() === 6 ? 0.85 : 1.0;
-      const seasonalMultiplier = 1 + (Math.sin((date.getMonth() / 12) * Math.PI * 2) * 0.2);
-      
-      const value = (baseValue + (Math.random() - 0.5) * variance) * weekendMultiplier * seasonalMultiplier;
-      
-      usage.push({
-        date: date.toISOString().split('T')[0],
-        metric_type: metricType,
-        sum_value: Math.round(value * 100) / 100,
-        avg_value: Math.round((value / 24) * 100) / 100,
-        min_value: Math.round((value * 0.3) * 100) / 100,
-        max_value: Math.round((value * 1.8) * 100) / 100,
-        peak_hour: Math.floor(Math.random() * 6) + 17, // Peak between 5pm-11pm
-      });
-    }
-    
-    res.json({ usage });
-  } catch (error) {
-    logger.error('Error fetching usage data', { error });
-    res.status(500).json({ error: 'Internal server error' });
-  }
-});
-
-// Get property details with stats
 app.get('/api/properties/:propertyId', async (req: Request, res: Response) => {
   try {
-    const { propertyId } = req.params;
-    const property = mockProperties.find(p => p.id === propertyId);
-    
+    const property = await queries.getPropertyByExternalId(req.params.propertyId);
     if (!property) {
       return res.status(404).json({ error: 'Property not found' });
     }
-    
-    // Calculate stats
-    const stats = {
-      total_units: property.units_count,
-      occupied_units: Math.floor(property.units_count * 0.92),
-      vacant_units: Math.ceil(property.units_count * 0.08),
-      active_alerts: property.active_alerts,
-      total_electric_kwh: property.total_electric_kwh,
-      total_water_gallons: property.total_water_gallons,
-      avg_electric_per_unit: Math.round((property.total_electric_kwh / property.units_count) * 100) / 100,
-      avg_water_per_unit: Math.round((property.total_water_gallons / property.units_count) * 100) / 100,
-      month_over_month_electric: Math.round((Math.random() - 0.3) * 20 * 100) / 100, // -6% to +14%
-      month_over_month_water: Math.round((Math.random() - 0.4) * 15 * 100) / 100,
-      anomalies_detected: Math.floor(Math.random() * 5) + 2,
-      efficiency_score: Math.floor(Math.random() * 15) + 80, // 80-95
-    };
-    
-    return res.json({ property, stats });
+    return res.json({ property });
   } catch (error) {
     logger.error('Error fetching property', { error });
     return res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-// Get devices (Shelly and Ecodirect)
-app.get('/api/devices', async (req: Request, res: Response) => {
-  try {
-    const { propertyId } = req.query;
-    
-    let devices = mockDevices;
-    if (propertyId) {
-      devices = devices.filter(d => d.property_id === propertyId);
-    }
-    
-    const shellyDevices = devices.filter(d => d.type.startsWith('shelly'));
-    const ecodirectDevices = devices.filter(d => d.type.startsWith('ecodirect'));
-    
-    return res.json({
-      devices,
-      summary: {
-        total: devices.length,
-        shelly_count: shellyDevices.length,
-        ecodirect_count: ecodirectDevices.length,
-        online: devices.filter(d => d.status === 'online').length,
-        with_alerts: devices.filter(d => d.alert).length,
-      },
-    });
-  } catch (error) {
-    logger.error('Error fetching devices', { error });
-    return res.status(500).json({ error: 'Internal server error' });
-  }
-});
-
-// Get buildings for a property
 app.get('/api/buildings/:propertyId', async (req: Request, res: Response) => {
   try {
-    const { propertyId } = req.params;
-    const buildings = mockBuildings.filter(b => b.property_id === propertyId);
-    res.json({ buildings });
+    res.json({ buildings: await queries.getBuildings(req.params.propertyId) });
   } catch (error) {
     logger.error('Error fetching buildings', { error });
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-// === ADMIN CRUD ENDPOINTS ===
-
-// Properties CRUD
-app.post('/api/properties', (req: Request, res: Response) => {
-  const id = `prop-${String(mockProperties.length + 1).padStart(3, '0')}`;
-  const property = { id, ...req.body, active_alerts: 0, devices_online: 0, devices_total: 0 };
-  mockProperties.push(property);
-  res.status(201).json(property);
+app.get('/api/units', async (req: Request, res: Response) => {
+  try {
+    const { propertyId, buildingId } = req.query;
+    res.json({ units: await queries.getUnits(propertyId as string, buildingId as string) });
+  } catch (error) {
+    logger.error('Error fetching units', { error });
+    res.status(500).json({ error: 'Internal server error' });
+  }
 });
 
-app.put('/api/properties/:propertyId', (req: Request, res: Response) => {
-  const idx = mockProperties.findIndex(p => p.id === req.params.propertyId);
-  if (idx === -1) return res.status(404).json({ error: 'Property not found' });
-  mockProperties[idx] = { ...mockProperties[idx], ...req.body };
-  return res.json(mockProperties[idx]);
+app.get('/api/devices', async (req: Request, res: Response) => {
+  try {
+    const { propertyId } = req.query;
+    res.json(await queries.getDevices(propertyId as string));
+  } catch (error) {
+    logger.error('Error fetching devices', { error });
+    res.status(500).json({ error: 'Internal server error' });
+  }
 });
 
-app.delete('/api/properties/:propertyId', (req: Request, res: Response) => {
-  const idx = mockProperties.findIndex(p => p.id === req.params.propertyId);
-  if (idx === -1) return res.status(404).json({ error: 'Property not found' });
-  mockProperties.splice(idx, 1);
-  return res.json({ deleted: true });
+app.get('/api/alerts', async (req: Request, res: Response) => {
+  try {
+    const { status, severity, propertyId, limit } = req.query;
+    const alerts = await queries.getAlerts({
+      status: status as string,
+      severity: severity as string,
+      propertyId: propertyId as string,
+      limit: limit ? parseInt(limit as string) : undefined,
+    });
+    res.json({ alerts });
+  } catch (error) {
+    logger.error('Error fetching alerts', { error });
+    res.status(500).json({ error: 'Internal server error' });
+  }
 });
 
-// Buildings CRUD
-app.get('/api/admin/buildings', (_req: Request, res: Response) => {
-  res.json({ buildings: mockBuildings });
+app.put('/api/alerts/:alertId', async (req: Request, res: Response) => {
+  try {
+    const alert = await queries.updateAlert(req.params.alertId, req.body);
+    res.json({ alert });
+  } catch (error) {
+    logger.error('Error updating alert', { error });
+    const notFound = error instanceof Error && error.message === 'Alert not found';
+    res.status(notFound ? 404 : 500).json({ error: notFound ? error.message : 'Internal server error' });
+  }
 });
 
-app.post('/api/buildings', (req: Request, res: Response) => {
-  const id = `bldg-${String(mockBuildings.length + 1).padStart(3, '0')}`;
-  const building = { id, ...req.body, active_alerts: 0, total_electric_kwh: 0, total_water_gallons: 0, occupied_units: 0, vacant_units: req.body.unit_count || 0 };
-  mockBuildings.push(building);
-  res.status(201).json(building);
+app.get('/api/anomalies', async (req: Request, res: Response) => {
+  try {
+    const { propertyId, severity, resolved, limit } = req.query;
+    const anomalies = await queries.getAnomalies({
+      propertyId: propertyId as string,
+      severity: severity as string,
+      resolved: resolved !== undefined ? resolved === 'true' : undefined,
+      limit: limit ? parseInt(limit as string) : undefined,
+    });
+    res.json({ anomalies });
+  } catch (error) {
+    logger.error('Error fetching anomalies', { error });
+    res.status(500).json({ error: 'Internal server error' });
+  }
 });
 
-app.put('/api/buildings/:buildingId', (req: Request, res: Response) => {
-  const idx = mockBuildings.findIndex(b => b.id === req.params.buildingId);
-  if (idx === -1) return res.status(404).json({ error: 'Building not found' });
-  mockBuildings[idx] = { ...mockBuildings[idx], ...req.body };
-  return res.json(mockBuildings[idx]);
+app.get('/api/usage', async (req: Request, res: Response) => {
+  try {
+    const { propertyId, buildingId, unitId, metricType, granularity } = req.query;
+    if (!propertyId) {
+      return res.status(400).json({ error: 'propertyId is required' });
+    }
+    const usage = await queries.getUsage({
+      propertyId: propertyId as string,
+      buildingId: buildingId as string,
+      unitId: unitId as string,
+      metricType: metricType as string,
+      granularity: (granularity as 'hourly' | 'daily') || 'daily',
+    });
+    return res.json({ usage });
+  } catch (error) {
+    logger.error('Error fetching usage data', { error });
+    return res.status(500).json({ error: 'Internal server error' });
+  }
 });
 
-app.delete('/api/buildings/:buildingId', (req: Request, res: Response) => {
-  const idx = mockBuildings.findIndex(b => b.id === req.params.buildingId);
-  if (idx === -1) return res.status(404).json({ error: 'Building not found' });
-  mockBuildings.splice(idx, 1);
-  return res.json({ deleted: true });
+/**
+ * Apply pending migrations before accepting traffic.
+ *
+ * Aborts startup on failure: serving requests against a half-migrated schema
+ * is worse than being down, especially where money is involved.
+ */
+async function migrateIfEnabled(): Promise<void> {
+  // Wait for the database before anything else. A container that starts a few
+  // seconds ahead of PostgreSQL must wait, not die - otherwise the restart
+  // policy turns a two-second race into an indefinite crash loop.
+  await waitForDatabase();
+
+  if (process.env.RUN_MIGRATIONS_ON_BOOT === 'false') {
+    logger.info('Skipping migrations (RUN_MIGRATIONS_ON_BOOT=false)');
+    return;
+  }
+
+  try {
+    const applied = await runMigrations();
+    if (applied.length > 0) {
+      logger.info('Migrations applied at startup', { applied });
+    }
+  } catch (error) {
+    logger.error('Migrations failed - refusing to start', { error });
+    process.exit(1);
+  }
+
+  // Overrides saved from the admin console must land in process.env before
+  // any subsystem reads its configuration, or a change would only take effect
+  // on the second restart.
+  await applyStoredSettings();
+}
+
+// Start server - bound to 0.0.0.0 so other devices on the property's local
+// network (staff laptops, tablets) can load the dashboard via this
+// machine's LAN IP, e.g. http://192.168.1.50:4000
+const server = app.listen(Number(PORT), HOST);
+
+/**
+ * Graceful shutdown.
+ *
+ * Docker sends SIGTERM and waits (stop_grace_period) before SIGKILL. Draining
+ * properly matters here: an abrupt kill can leave PostgreSQL recovering on next
+ * boot, and can drop an in-flight vend between "charged" and "dispatched".
+ */
+async function shutdown(signal: string): Promise<void> {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  logger.info('Shutdown requested', { signal });
+
+  // Stop reporting ready first so a watchdog stops sending traffic.
+  const forceExit = setTimeout(() => {
+    logger.error('Graceful shutdown timed out - exiting now');
+    process.exit(1);
+  }, parseInt(process.env.SHUTDOWN_TIMEOUT_MS || '15000'));
+  forceExit.unref();
+
+  try {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    logger.info('HTTP server closed');
+
+    stopLaundry();
+    stopMqttIngestion();
+    logger.info('MQTT clients closed');
+
+    await closePool();
+  } catch (error) {
+    logger.error('Error during shutdown', { error });
+  }
+
+  clearTimeout(forceExit);
+  logger.info('Shutdown complete');
+  process.exit(0);
+}
+
+process.on('SIGTERM', () => void shutdown('SIGTERM'));
+process.on('SIGINT', () => void shutdown('SIGINT'));
+
+// An unhandled rejection is fatal in modern Node. Log it with context first so
+// the restart is diagnosable, then exit non-zero and let the restart policy
+// bring us back clean - preferable to limping on in an unknown state.
+process.on('unhandledRejection', (reason) => {
+  logger.error('Unhandled promise rejection - exiting for a clean restart', {
+    reason: reason instanceof Error ? reason.stack : String(reason),
+  });
+  void shutdown('unhandledRejection').finally(() => process.exit(1));
 });
 
-// Devices CRUD
-app.post('/api/devices', (req: Request, res: Response) => {
-  const id = `device-${Date.now()}`;
-  const device = { id, ...req.body, status: 'offline', last_reading: new Date().toISOString() };
-  mockDevices.push(device);
-  res.status(201).json(device);
+process.on('uncaughtException', (error) => {
+  logger.error('Uncaught exception - exiting for a clean restart', { error: error.stack });
+  void shutdown('uncaughtException').finally(() => process.exit(1));
 });
 
-app.put('/api/devices/:deviceId', (req: Request, res: Response) => {
-  const idx = mockDevices.findIndex(d => d.id === req.params.deviceId);
-  if (idx === -1) return res.status(404).json({ error: 'Device not found' });
-  mockDevices[idx] = { ...mockDevices[idx], ...req.body };
-  return res.json(mockDevices[idx]);
-});
-
-app.delete('/api/devices/:deviceId', (req: Request, res: Response) => {
-  const idx = mockDevices.findIndex(d => d.id === req.params.deviceId);
-  if (idx === -1) return res.status(404).json({ error: 'Device not found' });
-  mockDevices.splice(idx, 1);
-  return res.json({ deleted: true });
-});
-
-// Start server
-app.listen(PORT, () => {
-  logger.info(`Development server running on http://localhost:${PORT}`);
-  logger.info('Environment:', { 
+migrateIfEnabled().then(() => {
+  logger.info(`Local server running at http://${HOST}:${PORT}`);
+  logger.info('Environment', {
     nodeEnv: process.env.NODE_ENV,
     dbHost: process.env.DB_HOST,
-    awsEndpoint: process.env.AWS_ENDPOINT
   });
+
+  // Primary ingestion path per docs/PROPOSAL.md: 234 in-unit devices
+  // publishing over MQTT (see docs/BUILD_PLAN.md Q1/Q2 - topic/payload
+  // format still needs confirming against the actual chosen hardware).
+  if (process.env.ENABLE_MQTT_INGESTION !== 'false') {
+    startMqttIngestion();
+  }
+  // Fallback/optional path: HTTP-polled Shelly/Ecodirect devices, only used
+  // if that's what ends up being deployed instead of MQTT-native hardware.
+  if (process.env.ENABLE_HTTP_POLLER === 'true') {
+    startPoller();
+  }
+  if (process.env.ENABLE_ROLLUP_SCHEDULER !== 'false') {
+    startRollupScheduler();
+  }
+  // Laundry vend/monitoring over MQTT (separate client from metering ingest so
+  // one subsystem reconnecting doesn't disturb the other).
+  if (process.env.ENABLE_LAUNDRY !== 'false') {
+    startLaundry();
+  }
+
+  // Fleet roles are not exclusive. The hub serves the admin API and prunes
+  // history; anything with FLEET_HUB_URL set also reports its own health. An
+  // instance can do both - a hub that also serves a property, or a single-box
+  // dev setup reporting to itself.
+  if (isHub()) {
+    logger.info('Running as the fleet HUB - admin cross-property API is enabled');
+    setInterval(() => {
+      pruneHealthReports().catch(err => logger.error('Health report pruning failed', { err }));
+    }, 24 * 60 * 60 * 1000);
+  }
+
+  // Expired and long-revoked sessions, daily.
+  setInterval(() => {
+    pruneSessions().catch(err => logger.error('Session pruning failed', { err }));
+  }, 24 * 60 * 60 * 1000);
+  startFleetReporter();
+}).catch((error) => {
+  // Startup failed after exhausting the database wait, or a migration failed.
+  // Exit non-zero so the container restart policy retries with backoff rather
+  // than leaving a half-initialised process listening.
+  logger.error('Startup failed', { error: error instanceof Error ? error.stack : error });
+  process.exit(1);
 });
 
 export default app;

@@ -1,0 +1,730 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Energy & Utility Intelligence Platform — Client Proposal</title>
+<style>
+  @page { size: Letter; margin: 18mm 16mm; }
+  html, body { font-family: 'Segoe UI', Arial, sans-serif; font-size: 10.5pt; color: #1a1a1a; line-height: 1.45; }
+  h1 { font-size: 22pt; margin: 0 0 4pt 0; color: #0a3d62; border-bottom: 2px solid #0a3d62; padding-bottom: 4pt; }
+  h2 { font-size: 15pt; margin: 18pt 0 6pt 0; color: #0a3d62; border-bottom: 1px solid #ccc; padding-bottom: 3pt; page-break-after: avoid; }
+  h3 { font-size: 12pt; margin: 12pt 0 4pt 0; color: #1a4f7a; page-break-after: avoid; }
+  p { margin: 4pt 0; }
+  ul, ol { margin: 4pt 0 4pt 18pt; padding: 0; }
+  li { margin: 2pt 0; }
+  hr { border: 0; border-top: 1px solid #ddd; margin: 12pt 0; }
+  table { border-collapse: collapse; width: 100%; margin: 6pt 0 10pt 0; font-size: 9.5pt; page-break-inside: avoid; }
+  th, td { border: 1px solid #ccc; padding: 4pt 6pt; text-align: left; vertical-align: top; }
+  th { background: #f0f4f8; color: #0a3d62; font-weight: 600; }
+  td:last-child, th:last-child { text-align: right; }
+  tr:nth-child(even) td { background: #fafbfc; }
+  code { font-family: 'Consolas', monospace; background: #f4f4f4; padding: 1pt 4pt; border-radius: 2pt; font-size: 9.5pt; }
+  strong { color: #0a3d62; }
+  em { color: #555; }
+  blockquote { border-left: 3px solid #0a3d62; margin: 6pt 0; padding: 2pt 10pt; background: #f7faff; color: #333; }
+</style>
+</head>
+<body>
+<h1>Energy &amp; Utility Intelligence Platform</h1>
+<h2>Client Proposal — Build, Deployment &amp; Cost Breakdown</h2>
+<p><strong>Prepared by:</strong> Humanity MSP
+<strong>Engineering Rate:</strong> $165/hr (non-profit rate; typical $175/hr)
+<strong>Pricing valid for:</strong> 60 days from issue</p>
+<hr>
+<h2>1. What We Are Building (Plain Language)</h2>
+<p>A web-based platform that gives the owner and operations staff a live, top-down view of electricity usage, water usage, laundry revenue, and physical security events — all in one place. <strong>The first deployment is one 78-unit apartment complex, and the platform is built from day one to add additional properties</strong> without re-engineering.</p>
+<p>The platform pulls real-time data from <strong>3 metering/monitoring devices in every unit</strong> (78 units × 3 = <strong>234 in-unit devices</strong>), plus event streams from the property&#39;s <strong>90 existing UniFi Access door/access-control devices</strong>, plus <strong>payment &amp; cycle events from the on-site laundry machines</strong> (~16 machines, CSC ServiceWorks) — roughly <strong>340 endpoints total</strong>, all streaming to a single local server. It watches for problems and alerts staff before a small issue becomes an expensive one, and keeps a running tally of utility usage, costs, and laundry revenue.</p>
+<p>The system is designed to <strong>run locally at the property and be fully self-hosted</strong> — zero dependence on the internet to stay working, <strong>zero recurring third-party fees</strong>. Alerts (email + web push), backups (on-site UniFi Drive), and TLS certificates (Let&#39;s Encrypt or self-signed) are all handled in-house. If the property&#39;s internet goes down, alerts still fire on-site and data keeps being collected. When the connection comes back, everything syncs automatically.</p>
+<p><strong>Scope clarifications for this proposal:</strong></p>
+<ul>
+<li><strong>First property: 78 units.</strong> Platform built to add more properties later at no software-rebuild cost (just per-property onboarding + hardware).</li>
+<li><strong>3 in-unit devices per unit × 78 units = 234 devices</strong>, broken down as:<ul>
+<li><strong>1 electric sub-meter</strong> per unit (78 total)</li>
+<li><strong>1 water main-flow sensor</strong> per unit (78 total)</li>
+<li><strong>1 leak detector</strong> per unit (78 total)</li>
+</ul>
+</li>
+<li>Security: ingest events from <strong>90 existing UniFi Access devices</strong> — client-owned.</li>
+<li>Laundry: ingest payment + cycle events from <strong>~16 CSC ServiceWorks machines</strong> — vendor-owned.</li>
+<li><strong>All field-device hardware (in-unit meters, leak detectors, laundry machines, UniFi Access devices) is client/vendor-supplied</strong> — not included in this proposal&#39;s hardware costs.</li>
+<li>Networking equipment is <strong>out of scope</strong> — platform uses the property&#39;s existing network.</li>
+<li>Not in this scope: cameras/Protect, Leviton lighting, solar production. Available as optional add-ons.</li>
+</ul>
+<p><strong>Data volume sizing (for the server):</strong> 234 in-unit devices @ ~1 reading/min + 90 access devices event-driven + 16 laundry machines event-driven ≈ <strong>~360,000 rows/day, ~135M rows/year</strong>. With TimescaleDB compression: <strong>~50–90 GB/yr meter data, ~10 GB/yr access events, ~1 GB/yr laundry events.</strong> A capable mini PC handles this with ample headroom (designed to absorb 3–5× growth without upgrade).</p>
+<hr>
+<h2>2. What&#39;s Included</h2>
+<p>A single, integrated platform delivered ready-to-use:</p>
+<ul>
+<li><strong>Web dashboard</strong> — modern, mobile-responsive, accessible from any browser on-site or off</li>
+<li><strong>Real-time electricity, water, and leak monitoring</strong> for every unit</li>
+<li><strong>Live laundry revenue &amp; machine-status feed</strong> from CSC ServiceWorks</li>
+<li><strong>Door &amp; access-event monitoring</strong> via the existing UniFi Access system</li>
+<li><strong>Anomaly detection &amp; automated alerts</strong> — email + web push, no SaaS subscriptions</li>
+<li><strong>Reporting &amp; PDF export</strong> — monthly utility, access-log, and laundry revenue</li>
+<li><strong>Multi-property foundation</strong> — add additional complexes later without re-engineering</li>
+<li><strong>On-site server, on-site backup (UniFi Drive), and operations runbook</strong> — fully self-hosted</li>
+</ul>
+<hr>
+<h2>3. Engineering Work Required to Go Live</h2>
+<p>The build, broken down by area. Hours are honest engineering estimates, not aspirational.</p>
+<h3>3.1 Backend Work</h3>
+<table>
+<thead>
+<tr>
+<th>Task</th>
+<th align="right">Hours</th>
+<th align="right">Cost @ $165/hr</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Backend services &amp; API (Docker-based long-running services)</td>
+<td align="right">20</td>
+<td align="right">$3,300</td>
+</tr>
+<tr>
+<td>PostgreSQL + TimescaleDB — schema, indexing, compression, retention policies</td>
+<td align="right">14</td>
+<td align="right">$2,310</td>
+</tr>
+<tr>
+<td>MQTT broker (Mosquitto) — auth, TLS, sized for 234 publishers</td>
+<td align="right">9</td>
+<td align="right">$1,485</td>
+</tr>
+<tr>
+<td>Cache &amp; session layer (Redis)</td>
+<td align="right">3</td>
+<td align="right">$495</td>
+</tr>
+<tr>
+<td>Per-unit <strong>electric sub-meter</strong> integration (78 devices, end-to-end)</td>
+<td align="right">10</td>
+<td align="right">$1,650</td>
+</tr>
+<tr>
+<td>Per-unit <strong>water main-flow sensor</strong> integration (78 devices, end-to-end)</td>
+<td align="right">10</td>
+<td align="right">$1,650</td>
+</tr>
+<tr>
+<td>Per-unit <strong>leak detector</strong> integration (78 devices, end-to-end)</td>
+<td align="right">9</td>
+<td align="right">$1,485</td>
+</tr>
+<tr>
+<td>Bulk provisioning tooling (auto-discovery &amp; onboarding for 234 devices)</td>
+<td align="right">10</td>
+<td align="right">$1,650</td>
+</tr>
+<tr>
+<td><strong>UniFi Access</strong> event ingestion (90 devices, event correlation, unit mapping)</td>
+<td align="right">17</td>
+<td align="right">$2,805</td>
+</tr>
+<tr>
+<td><strong>CSC ServiceWorks laundry</strong> payment + cycle event feed (~16 machines)</td>
+<td align="right">20</td>
+<td align="right">$3,300</td>
+</tr>
+<tr>
+<td><strong>Multi-property: tenant-scoped data model, per-property auth &amp; isolation</strong></td>
+<td align="right">14</td>
+<td align="right">$2,310</td>
+</tr>
+<tr>
+<td><strong>Multi-property: property onboarding API + bulk device-import tooling</strong></td>
+<td align="right">9</td>
+<td align="right">$1,485</td>
+</tr>
+<tr>
+<td>Anomaly detection: thresholds, baselines, 30-day calibration on real data</td>
+<td align="right">14</td>
+<td align="right">$2,310</td>
+</tr>
+<tr>
+<td><strong>Self-hosted alerting</strong>: local SMTP relay + web push notifications (no third-party SaaS)</td>
+<td align="right">10</td>
+<td align="right">$1,650</td>
+</tr>
+<tr>
+<td>Backup &amp; failover to UniFi UNAS Pro (nightly DB snapshot, on-site, encrypted)</td>
+<td align="right">9</td>
+<td align="right">$1,485</td>
+</tr>
+<tr>
+<td>Security hardening: TLS (Let&#39;s Encrypt / self-signed), firewall rules, secrets vault</td>
+<td align="right">10</td>
+<td align="right">$1,650</td>
+</tr>
+<tr>
+<td><strong>Backend subtotal</strong></td>
+<td align="right"><strong>188 hrs</strong></td>
+<td align="right"><strong>$31,020</strong></td>
+</tr>
+</tbody></table>
+<h3>3.2 Frontend Work</h3>
+<table>
+<thead>
+<tr>
+<th>Task</th>
+<th align="right">Hours</th>
+<th align="right">Cost @ $165/hr</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Production frontend (React + TypeScript) wired to live backend API</td>
+<td align="right">10</td>
+<td align="right">$1,650</td>
+</tr>
+<tr>
+<td>Authentication: login, roles, password reset</td>
+<td align="right">14</td>
+<td align="right">$2,310</td>
+</tr>
+<tr>
+<td>Operations dashboard: live overview of utilities, alerts, access, laundry</td>
+<td align="right">3</td>
+<td align="right">$495</td>
+</tr>
+<tr>
+<td>Per-unit drill-down views (78 units × 3 devices) + filtering/search</td>
+<td align="right">10</td>
+<td align="right">$1,650</td>
+</tr>
+<tr>
+<td>Laundry dashboard (revenue, payment mix, machine status)</td>
+<td align="right">7</td>
+<td align="right">$1,155</td>
+</tr>
+<tr>
+<td>Live WebSocket updates (alerts, access events, meter readings, laundry)</td>
+<td align="right">10</td>
+<td align="right">$1,650</td>
+</tr>
+<tr>
+<td>Mobile-responsive layouts across all in-scope pages</td>
+<td align="right">9</td>
+<td align="right">$1,485</td>
+</tr>
+<tr>
+<td>User management &amp; permissions UI (with per-property roles)</td>
+<td align="right">12</td>
+<td align="right">$1,980</td>
+</tr>
+<tr>
+<td><strong>Multi-property switcher + cross-property roll-up dashboard</strong></td>
+<td align="right">14</td>
+<td align="right">$2,310</td>
+</tr>
+<tr>
+<td><strong>Add-new-property wizard (guided onboarding for future complexes)</strong></td>
+<td align="right">10</td>
+<td align="right">$1,650</td>
+</tr>
+<tr>
+<td>Property/Building/Unit CRUD screens (add/edit/delete)</td>
+<td align="right">10</td>
+<td align="right">$1,650</td>
+</tr>
+<tr>
+<td>Reporting &amp; PDF export (monthly utility, access-log, laundry revenue)</td>
+<td align="right">12</td>
+<td align="right">$1,980</td>
+</tr>
+<tr>
+<td>Final UI polish, accessibility, browser testing</td>
+<td align="right">7</td>
+<td align="right">$1,155</td>
+</tr>
+<tr>
+<td><strong>Frontend subtotal</strong></td>
+<td align="right"><strong>128 hrs</strong></td>
+<td align="right"><strong>$21,120</strong></td>
+</tr>
+</tbody></table>
+<h3>3.3 Deployment, Testing &amp; Documentation</h3>
+<table>
+<thead>
+<tr>
+<th>Task</th>
+<th align="right">Hours</th>
+<th align="right">Cost @ $165/hr</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Device addressing plan &amp; on-site config (uses client&#39;s existing network)</td>
+<td align="right">5</td>
+<td align="right">$825</td>
+</tr>
+<tr>
+<td>On-site server install, OS hardening, Docker stack deploy</td>
+<td align="right">7</td>
+<td align="right">$1,155</td>
+</tr>
+<tr>
+<td>Device onboarding: 234 in-unit devices (pair, label, map to unit)</td>
+<td align="right">34</td>
+<td align="right">$5,610</td>
+</tr>
+<tr>
+<td>Device onboarding: UniFi Access controller mapping for 90 devices</td>
+<td align="right">7</td>
+<td align="right">$1,155</td>
+</tr>
+<tr>
+<td>Device onboarding: CSC laundry machine mapping &amp; test transactions (~16 machines)</td>
+<td align="right">7</td>
+<td align="right">$1,155</td>
+</tr>
+<tr>
+<td>End-to-end integration testing on real hardware at full device count</td>
+<td align="right">20</td>
+<td align="right">$3,300</td>
+</tr>
+<tr>
+<td>Staff training session + recorded walkthrough</td>
+<td align="right">7</td>
+<td align="right">$1,155</td>
+</tr>
+<tr>
+<td>Written operations manual &amp; runbook</td>
+<td align="right">10</td>
+<td align="right">$1,650</td>
+</tr>
+<tr>
+<td>30-day post-launch monitoring &amp; tuning</td>
+<td align="right">14</td>
+<td align="right">$2,310</td>
+</tr>
+<tr>
+<td><strong>Deployment subtotal</strong></td>
+<td align="right"><strong>111 hrs</strong></td>
+<td align="right"><strong>$18,315</strong></td>
+</tr>
+</tbody></table>
+<h3>3.4 Project Management &amp; Coordination</h3>
+<table>
+<thead>
+<tr>
+<th>Task</th>
+<th align="right">Hours</th>
+<th align="right">Cost @ $165/hr</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Weekly client status meetings (12 weeks × 1 hr)</td>
+<td align="right">10</td>
+<td align="right">$1,650</td>
+</tr>
+<tr>
+<td>Vendor coordination (UniFi + CSC ServiceWorks + device vendors)</td>
+<td align="right">9</td>
+<td align="right">$1,485</td>
+</tr>
+<tr>
+<td>Change orders &amp; scope management</td>
+<td align="right">7</td>
+<td align="right">$1,155</td>
+</tr>
+<tr>
+<td><strong>PM subtotal</strong></td>
+<td align="right"><strong>26 hrs</strong></td>
+<td align="right"><strong>$4,290</strong></td>
+</tr>
+</tbody></table>
+<h3>3.5 Engineering Grand Total</h3>
+<table>
+<thead>
+<tr>
+<th>Phase</th>
+<th align="right">Hours</th>
+<th align="right">Cost @ $165/hr</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Backend (incl. multi-property foundation)</td>
+<td align="right">188</td>
+<td align="right">$31,020</td>
+</tr>
+<tr>
+<td>Frontend (incl. multi-property UI)</td>
+<td align="right">128</td>
+<td align="right">$21,120</td>
+</tr>
+<tr>
+<td>Deployment &amp; Training</td>
+<td align="right">111</td>
+<td align="right">$18,315</td>
+</tr>
+<tr>
+<td>Project Management</td>
+<td align="right">26</td>
+<td align="right">$4,290</td>
+</tr>
+<tr>
+<td><strong>TOTAL ENGINEERING</strong></td>
+<td align="right"><strong>453 hrs</strong></td>
+<td align="right"><strong>$74,745</strong></td>
+</tr>
+</tbody></table>
+<p><em>Of this total, <strong>~$7,755 (47 hrs)</strong> is the additional investment to make the system multi-property-ready from launch. Adding it now is significantly cheaper than retrofitting later.</em></p>
+<hr>
+<h2>4. Hardware Required On-Site</h2>
+<p>The platform runs on the property so it stays online even if the internet drops. With ~340 endpoints streaming continuously and headroom for growth, the server is a workstation-class machine from a major manufacturer — quiet, compact, and backed by a manufacturer warranty. <strong>All hardware below reflects negotiated channel pricing.</strong></p>
+<h3>4.1 Server (Processes Events &amp; Hosts Frontend) — Required</h3>
+<p><strong>Sizing rationale:</strong> ~360k rows/day across 340 endpoints. The specified server provides 3–5× headroom on CPU, RAM, and storage, RAID-1 for disk-fault tolerance, and UPS-backed clean shutdown. <strong>This single machine runs everything: PostgreSQL/TimescaleDB, MQTT broker, backend services, frontend, alerting.</strong></p>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Purpose</th>
+<th align="right">Qty</th>
+<th align="right">Unit Price</th>
+<th align="right">Total</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>HP Z2 Mini G9 Workstation</strong> — Intel Core i9 (24-core), <strong>64 GB DDR5 RAM</strong>, <strong>2× 2 TB NVMe SSD in RAID-1</strong>, dual Ethernet, <strong>3-year HP on-site warranty</strong></td>
+<td>Runs PostgreSQL/TimescaleDB, MQTT, backend, frontend, alerting — all 340 endpoints with substantial growth headroom</td>
+<td align="right">1</td>
+<td align="right">$2,550</td>
+<td align="right">$2,550</td>
+</tr>
+<tr>
+<td><strong>APC Smart-UPS 1500VA Battery Backup</strong> (with network shutdown integration)</td>
+<td>Clean shutdown + ride-through during power events</td>
+<td align="right">1</td>
+<td align="right">$415</td>
+<td align="right">$415</td>
+</tr>
+</tbody></table>
+<p><strong>Server subtotal: $2,965</strong></p>
+<h3>4.1b Backup / Data Storage — UniFi Drive</h3>
+<p>Long-term archive and nightly DB snapshots on a UniFi-managed NAS. <strong>All backups are on-site — no cloud backup subscription, no recurring fee.</strong> RAID-1 mirroring on the UNAS Pro plus RAID-1 on the server&#39;s NVMe gives two-layer disk-fault tolerance.</p>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Purpose</th>
+<th align="right">Qty</th>
+<th align="right">Unit Price</th>
+<th align="right">Total</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>UniFi UNAS Pro</strong> (7-bay rackmount NAS)</td>
+<td>On-site backup target, snapshot archive, future video/file storage</td>
+<td align="right">1</td>
+<td align="right">$424</td>
+<td align="right">$424</td>
+</tr>
+<tr>
+<td><strong>NAS-grade HDDs</strong> (e.g., 2× 4 TB Seagate IronWolf in mirror; expandable to 7 bays)</td>
+<td>Initial storage</td>
+<td align="right">2</td>
+<td align="right">$85</td>
+<td align="right">$170</td>
+</tr>
+</tbody></table>
+<p><strong>Backup/storage subtotal: $594</strong></p>
+<h3>4.2 Optional Display / Kiosk (Not Required)</h3>
+<p>The server in 4.1 already hosts the frontend; any laptop, phone, tablet, or existing office PC can open it in a browser. The items below are <strong>only if</strong> the client wants a dedicated wall display.</p>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Purpose</th>
+<th align="right">Qty</th>
+<th align="right">Unit Price</th>
+<th align="right">Total</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>Wall-mounted monitor</strong> — Dell 24&quot; P2422H</td>
+<td>Office dashboard view</td>
+<td align="right">1</td>
+<td align="right">$230</td>
+<td align="right">$230</td>
+</tr>
+<tr>
+<td><strong>Lenovo ThinkCentre M75q Gen 5 Tiny</strong> (Ryzen 5, 16 GB, 512 GB SSD)</td>
+<td>Drives the dashboard in kiosk mode</td>
+<td align="right">1</td>
+<td align="right">$395</td>
+<td align="right">$395</td>
+</tr>
+<tr>
+<td><strong>Wall mount + cable cover kit</strong></td>
+<td>Clean install</td>
+<td align="right">1</td>
+<td align="right">$80</td>
+<td align="right">$80</td>
+</tr>
+<tr>
+<td><strong>Apple iPad (10th gen, 64 GB)</strong></td>
+<td>Field staff mobile access</td>
+<td align="right">1</td>
+<td align="right">$349</td>
+<td align="right">$349</td>
+</tr>
+</tbody></table>
+<p><strong>Subtotal (optional):</strong> $1,054</p>
+<h3>4.3 Field Devices — Not Included (Client / Vendor Supplied)</h3>
+<p>All field-device hardware is supplied by the client or the relevant vendor and is <strong>not part of this proposal&#39;s hardware cost</strong>:</p>
+<ul>
+<li><strong>234 in-unit devices</strong> (1 electric sub-meter + 1 water main-flow + 1 leak detector per unit × 78 units) — client-supplied</li>
+<li><strong>90 UniFi Access devices</strong> — already client-owned and installed</li>
+<li><strong>~16 CSC ServiceWorks laundry machines</strong> — vendor-owned</li>
+<li><strong>Networking equipment</strong> (router, switches, Wi-Fi) — client&#39;s existing network</li>
+</ul>
+<p>Integration and onboarding labor for all of the above is already included in §3 (Engineering).</p>
+<h3>4.4 Hardware Grand Total</h3>
+<table>
+<thead>
+<tr>
+<th>Category</th>
+<th align="right">Cost</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Server (HP Z2 Mini G9 + UPS)</td>
+<td align="right">$2,965</td>
+</tr>
+<tr>
+<td>Backup / data storage — UniFi UNAS Pro + drives (on-site only)</td>
+<td align="right">$594</td>
+</tr>
+<tr>
+<td>Optional display / kiosk</td>
+<td align="right">$1,054</td>
+</tr>
+<tr>
+<td><strong>HARDWARE TOTAL (with optional display)</strong></td>
+<td align="right"><strong>$4,613</strong></td>
+</tr>
+<tr>
+<td><strong>HARDWARE TOTAL (server + UniFi Drive only)</strong></td>
+<td align="right"><strong>$3,559</strong></td>
+</tr>
+</tbody></table>
+<p>Add a <strong>15% buffer</strong> for shipping, taxes, mounting hardware, and surprise items at install (15% of $4,613): <strong>$692</strong>.</p>
+<p><strong>Hardware grand total with buffer: ~$5,305</strong> (with optional display) or <strong>~$4,093</strong> (server + UniFi Drive only).</p>
+<p><em>Field devices (in-unit meters, leak detectors, UniFi Access hardware, laundry machines), networking gear — <strong>all client/vendor-supplied, not included</strong>.</em></p>
+<hr>
+<h2>5. Ongoing Services &amp; Subscriptions</h2>
+<p><strong>Zero recurring third-party fees.</strong> Everything that would normally be a paid SaaS subscription has been moved in-house:</p>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>How It&#39;s Handled (In-House)</th>
+<th align="right">Annual Cost</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Email alerts</td>
+<td>Local Postfix/SMTP relay on the server</td>
+<td align="right"><strong>$0</strong></td>
+</tr>
+<tr>
+<td>Push notifications</td>
+<td>Web Push API served from the local server</td>
+<td align="right"><strong>$0</strong></td>
+</tr>
+<tr>
+<td>TLS certificate</td>
+<td>Let&#39;s Encrypt (free) or self-signed for local-only</td>
+<td align="right"><strong>$0</strong></td>
+</tr>
+<tr>
+<td>Backups</td>
+<td>UniFi UNAS Pro on-site (RAID-1)</td>
+<td align="right"><strong>$0</strong></td>
+</tr>
+<tr>
+<td>Domain name</td>
+<td>Client&#39;s existing domain or free <code>.local</code> / DDNS</td>
+<td align="right"><strong>$0</strong></td>
+</tr>
+<tr>
+<td>Remote admin</td>
+<td>UniFi Cloud free tier (optional)</td>
+<td align="right"><strong>$0</strong></td>
+</tr>
+<tr>
+<td>CSC ServiceWorks data access</td>
+<td>Whatever the client&#39;s existing landlord contract provides</td>
+<td align="right">Contract-dependent</td>
+</tr>
+<tr>
+<td><strong>Subscription total (excluding any pre-existing CSC contract)</strong></td>
+<td></td>
+<td align="right"><strong>$0/yr</strong></td>
+</tr>
+</tbody></table>
+<p><em>If the client later wants SMS alerts, Twilio can be added (~$300/yr at this volume). Not required — web push + email cover urgent alerts.</em></p>
+<hr>
+<h2>6. Total Proposal Summary</h2>
+<table>
+<thead>
+<tr>
+<th>Category</th>
+<th align="right">One-Time</th>
+<th align="right">Recurring</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Engineering build &amp; deployment (incl. multi-property capability, @ $165/hr)</td>
+<td align="right">$74,745</td>
+<td align="right">—</td>
+</tr>
+<tr>
+<td>Hardware — server + UniFi Drive + optional display (w/ 15% buffer)</td>
+<td align="right">$5,305</td>
+<td align="right">—</td>
+</tr>
+<tr>
+<td>Subscriptions</td>
+<td align="right">—</td>
+<td align="right"><strong>$0</strong></td>
+</tr>
+<tr>
+<td><strong>TOTAL (one property, fully configured)</strong></td>
+<td align="right"><strong>$80,050</strong></td>
+<td align="right"><strong>$0/yr</strong></td>
+</tr>
+</tbody></table>
+<p><em>Field devices (meters, leak detectors, laundry machines, UniFi Access) are client/vendor-supplied and not included.</em>
+<em>Engineering reflects the <strong>non-profit rate of $165/hr</strong> (typical $175/hr). Hardware reflects negotiated channel pricing.</em></p>
+<h3>Optional Add-Ons (not included above)</h3>
+<table>
+<thead>
+<tr>
+<th>Add-on</th>
+<th align="right">Cost</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Ongoing managed-service support (response SLA, monitoring, patching)</td>
+<td align="right">$600–$1,200/mo</td>
+</tr>
+<tr>
+<td>Add Twilio SMS alerts (if web push + email isn&#39;t enough)</td>
+<td align="right">~$300/yr</td>
+</tr>
+<tr>
+<td>Add UniFi Protect camera integration (existing cameras)</td>
+<td align="right">+$3,300 (20 hrs @ $165)</td>
+</tr>
+<tr>
+<td>Add Leviton lighting module + control panel</td>
+<td align="right">+$4,950 (30 hrs @ $165)</td>
+</tr>
+<tr>
+<td>Add solar production module (Enphase / SolarEdge)</td>
+<td align="right">+$4,455 (27 hrs @ $165)</td>
+</tr>
+<tr>
+<td>On-site network design &amp; UniFi networking gear (if client wants us to provide it)</td>
+<td align="right">~$2,465 hardware + 7 hrs ($1,155) design</td>
+</tr>
+<tr>
+<td><strong>Additional property deployment</strong> (server + UniFi Drive + onboarding) — platform is multi-property-ready by design</td>
+<td align="right"><strong>~$3,300 hardware + ~$9,900 (config, onboarding, install)</strong></td>
+</tr>
+<tr>
+<td>Integration with QuickBooks / property mgmt software (AppFolio, Yardi)</td>
+<td align="right">+$9,900</td>
+</tr>
+</tbody></table>
+<hr>
+<h2>7. Timeline</h2>
+<p>Assuming a single dedicated engineer and timely client decisions:</p>
+<table>
+<thead>
+<tr>
+<th>Phase</th>
+<th>Duration</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Phase 1 — Backend conversion to local &amp; onboarding plan</td>
+<td>2 weeks</td>
+</tr>
+<tr>
+<td>Phase 2 — Live device + UniFi Access integrations &amp; data flowing</td>
+<td>3 weeks</td>
+</tr>
+<tr>
+<td>Phase 3 — Frontend wiring, auth, polish</td>
+<td>2 weeks</td>
+</tr>
+<tr>
+<td>Phase 4 — On-site deployment, install, 234-device onboarding</td>
+<td>2 weeks</td>
+</tr>
+<tr>
+<td>Phase 5 — Training, documentation, 30-day stabilization</td>
+<td>3 weeks</td>
+</tr>
+<tr>
+<td><strong>TOTAL</strong></td>
+<td><strong>~12 weeks</strong> (~3 months)</td>
+</tr>
+</tbody></table>
+<p>A second engineer in parallel (especially during 234-device onboarding) could compress this to roughly <strong>8 weeks</strong> at no additional engineering cost.</p>
+<hr>
+<h2>8. Payment Schedule (Suggested)</h2>
+<p>Percentages applied to the engineering + hardware one-time total of <strong>$80,050</strong>.</p>
+<table>
+<thead>
+<tr>
+<th>Milestone</th>
+<th align="right">%</th>
+<th align="right">Amount</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Contract signing — hardware order placed</td>
+<td align="right">30%</td>
+<td align="right">$24,015</td>
+</tr>
+<tr>
+<td>Phase 2 complete (devices reporting live)</td>
+<td align="right">25%</td>
+<td align="right">$20,013</td>
+</tr>
+<tr>
+<td>Phase 4 complete (system installed on-site)</td>
+<td align="right">25%</td>
+<td align="right">$20,013</td>
+</tr>
+<tr>
+<td>Go-live + 30-day stabilization complete</td>
+<td align="right">20%</td>
+<td align="right">$16,010</td>
+</tr>
+</tbody></table>
+<hr>
+<h2>9. What&#39;s Not Included</h2>
+<ul>
+<li>Existing wiring upgrades (electrical panel work) — needs electrician</li>
+<li>Cellular failover internet — recommended but priced separately ($35–$60/mo)</li>
+<li>Ongoing software changes beyond the scope above — billed at $165/hr (non-profit rate; typical $175/hr)</li>
+<li>Replacement of failed sensors after first year — covered by warranties, otherwise time + materials</li>
+</ul>
+<hr>
+<h2>10. Assumptions</h2>
+<ol>
+<li>The property already has functional internet <strong>and an existing local network</strong> (router, switches, Wi-Fi) with capacity for ~340 endpoints. Networking equipment is not included in this proposal.</li>
+<li>The 90 UniFi Access devices are already installed, online, and reachable on the client&#39;s network. The client provides admin credentials to the UniFi controller.</li>
+<li>The ~16 CSC ServiceWorks laundry machines are already installed and the client has (or can obtain) landlord-portal / API access from CSC for revenue and cycle data. Actual machine count to be confirmed; pricing assumes 16 ± a few.</li>
+<li>The client has administrative authority to supply credentials for the in-unit metering devices, the UniFi controller, the CSC ServiceWorks portal, and the property&#39;s email server (or authorizes us to set up new accounts on the client&#39;s behalf).</li>
+<li>Physical access to the building, in-unit installation access for 78 units, the electrical and water panels, and a secured spot for the on-site server is provided.</li>
+<li>Estimates cover the <strong>first</strong> 78-unit multifamily property. The platform is built to support additional properties from day one; each new property&#39;s deployment is quoted per the &quot;Additional property deployment&quot; line in §6.</li>
+</ol>
+<hr>
+<p><em>Questions or scope changes? Contact Humanity MSP. Pricing locked for 60 days from proposal date.</em></p>
+
+</body>
+</html>

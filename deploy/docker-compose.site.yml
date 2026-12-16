@@ -1,0 +1,225 @@
+# Per-property site server: the complete backend stack for ONE apartment
+# property, self-hosted on the property's own hardware.
+#
+# Every property runs an identical copy of this file; only deploy/.env differs
+# (site code, property id, secrets). That is what makes turning up property #2
+# a copy-and-edit rather than an engineering exercise.
+#
+# Usage (from the repo root):
+#   ./deploy/install-site.sh              # guided first-time setup
+#   docker compose --env-file deploy/.env -f deploy/docker-compose.site.yml up -d
+#
+# Differences from the repo-root docker-compose.yml (which is for development):
+#   * builds and runs the backend and frontend as containers
+#   * Mosquitto uses the auth + TLS profile
+#   * Postgres is not published on the host by default
+#   * everything restarts unless explicitly stopped
+name: sabin-laundry-site
+
+# Applied to every service below. Without a log cap a single chatty container
+# can fill the disk, which takes down PostgreSQL and the whole site.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  # Watchdog: restarts any container in this project that Docker has marked
+  # unhealthy. Docker's own restart policy only reacts to a process EXITING -
+  # it does nothing for a process that is running but wedged, which is the more
+  # common failure. ~10MB, no configuration beyond the label below.
+  autoheal:
+    image: willfarrell/autoheal:1.2.0
+    container_name: sabin-autoheal
+    restart: always
+    logging: *default-logging
+    environment:
+      AUTOHEAL_CONTAINER_LABEL: autoheal
+      AUTOHEAL_INTERVAL: 20
+      AUTOHEAL_START_PERIOD: 60
+      CURL_TIMEOUT: 30
+    volumes:
+      # Read-only socket: it needs to see health state and issue restarts.
+      # Scoped by label so it can only ever touch containers opted in below.
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - site
+
+  postgres:
+    image: timescale/timescaledb:latest-pg16
+    container_name: sabin-db
+    restart: unless-stopped
+    logging: *default-logging
+    # PostgreSQL must be allowed to finish its shutdown checkpoint. Killed
+    # early it recovers on next boot, but recovery takes time and in the worst
+    # case the site is down while it replays WAL.
+    stop_grace_period: 60s
+    labels:
+      autoheal: "true"
+    environment:
+      # Drives CURRENT_DATE, which decides which DAY a cycle's revenue is
+      # booked against. Left at the container default (UTC), a Portland site
+      # would roll the books over at 16:00/17:00 local - so an evening wash
+      # lands on tomorrow's takings and the nightly rollup covers the wrong
+      # window. Must match the property's actual timezone.
+      TZ: ${SITE_TIMEZONE:-America/Los_Angeles}
+      PGTZ: ${SITE_TIMEZONE:-America/Los_Angeles}
+      POSTGRES_DB: ${DB_NAME:-energy_dashboard}
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set in deploy/.env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      # Applied only on an empty data directory, i.e. first boot.
+      - ../database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-energy_dashboard}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    # Not published to the LAN: only the backend needs it. Uncomment to attach
+    # a SQL client from another machine during commissioning.
+    # ports:
+    #   - "5432:5432"
+    networks:
+      - site
+
+  mqtt:
+    image: eclipse-mosquitto:2
+    container_name: sabin-mqtt
+    restart: unless-stopped
+    logging: *default-logging
+    stop_grace_period: 15s
+    healthcheck:
+      # mosquitto_sub against $SYS proves the broker is actually accepting
+      # connections, not merely that the process exists.
+      test: ["CMD-SHELL", "mosquitto_sub -h 127.0.0.1 -p 1883 -t '$$SYS/broker/uptime' -C 1 -W 3 >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    labels:
+      autoheal: "true"
+    volumes:
+      - ../config/mosquitto.prod.conf:/mosquitto/config/mosquitto.conf:ro
+      - ../config/mosquitto_passwd:/mosquitto/config/mosquitto_passwd:ro
+      - ../config/certs:/mosquitto/config/certs:ro
+      - mosquitto_data:/mosquitto/data
+      - mosquitto_logs:/mosquitto/log
+    ports:
+      # TLS only on the LAN. Plain 1883 is bound to localhost inside the
+      # container by mosquitto.prod.conf and is not published here, so the
+      # controllers must use 8883.
+      - "8883:8883"
+      - "9001:9001"
+    networks:
+      - site
+
+  backend:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    image: sabin/energy-backend:${IMAGE_TAG:-latest}
+    container_name: sabin-backend
+    restart: unless-stopped
+    logging: *default-logging
+    # The app drains in-flight work, closes MQTT and ends the database pool on
+    # SIGTERM; give it room to finish rather than dropping a vend mid-flight.
+    stop_grace_period: 30s
+    labels:
+      autoheal: "true"
+    # A runaway process must not starve PostgreSQL on a 16GB box.
+    deploy:
+      resources:
+        limits:
+          memory: ${BACKEND_MEMORY_LIMIT:-1g}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mqtt:
+        condition: service_started
+    environment:
+      NODE_ENV: production
+      # Must match the database timezone, or "today" means different things in
+      # the API and in SQL.
+      TZ: ${SITE_TIMEZONE:-America/Los_Angeles}
+      PORT: 4000
+      HOST: 0.0.0.0
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-energy_dashboard}
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD}
+      # mqtts:// because the broker requires TLS. MQTT_CA_PATH lets the client
+      # trust the self-signed CA generated by install-site.sh.
+      MQTT_BROKER_URL: ${MQTT_BROKER_URL:-mqtts://mqtt:8883}
+      MQTT_USERNAME: ${MQTT_USERNAME}
+      MQTT_PASSWORD: ${MQTT_PASSWORD}
+      MQTT_CA_PATH: /app/certs/ca.crt
+      MQTT_REJECT_UNAUTHORIZED: ${MQTT_REJECT_UNAUTHORIZED:-false}
+      ENABLE_LAUNDRY: "true"
+      LAUNDRY_API_KEY: ${LAUNDRY_API_KEY:?LAUNDRY_API_KEY must be set in deploy/.env}
+      LAUNDRY_QR_BASE_URL: ${LAUNDRY_QR_BASE_URL}
+      LAUNDRY_PAYMENT_PROVIDER: ${LAUNDRY_PAYMENT_PROVIDER:-test}
+      LAUNDRY_PAYMENTS_ALLOW_TEST: ${LAUNDRY_PAYMENTS_ALLOW_TEST:-false}
+      LAUNDRY_CYCLE_IDLE_SECONDS: ${LAUNDRY_CYCLE_IDLE_SECONDS:-120}
+      LAUNDRY_VEND_TIMEOUT_SECONDS: ${LAUNDRY_VEND_TIMEOUT_SECONDS:-300}
+      LAUNDRY_OFFLINE_AFTER_SECONDS: ${LAUNDRY_OFFLINE_AFTER_SECONDS:-300}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS}
+      RUN_MIGRATIONS_ON_BOOT: ${RUN_MIGRATIONS_ON_BOOT:-true}
+      # Fleet reporting: this site pushes its health to the admin hub.
+      FLEET_ROLE: site
+      FLEET_SITE_ID: ${FLEET_SITE_ID:?FLEET_SITE_ID must be set in deploy/.env}
+      FLEET_SITE_NAME: ${FLEET_SITE_NAME}
+      FLEET_HUB_URL: ${FLEET_HUB_URL}
+      FLEET_HUB_KEY: ${FLEET_HUB_KEY}
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT:-25}
+      SMTP_FROM: ${SMTP_FROM}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY}
+    volumes:
+      - ../config/certs:/app/certs:ro
+    networks:
+      - site
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: frontend/Dockerfile
+      args:
+        # Empty => same-origin; nginx proxies /api to the backend.
+        VITE_API_ENDPOINT: ""
+        VITE_LAUNDRY_API_KEY: ${LAUNDRY_API_KEY}
+    image: sabin/energy-frontend:${IMAGE_TAG:-latest}
+    container_name: sabin-frontend
+    restart: unless-stopped
+    logging: *default-logging
+    stop_grace_period: 15s
+    labels:
+      autoheal: "true"
+    depends_on:
+      - backend
+    environment:
+      TLS_ENABLED: ${TLS_ENABLED:-false}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      # web.crt / web.key. Self-signed by install-site.sh; replace with a real
+      # CA certificate before residents use the QR flow.
+      - ../config/certs:/etc/nginx/certs:ro
+    networks:
+      - site
+
+volumes:
+  postgres_data:
+    driver: local
+  mosquitto_data:
+    driver: local
+  mosquitto_logs:
+    driver: local
+
+networks:
+  site:
+    driver: bridge

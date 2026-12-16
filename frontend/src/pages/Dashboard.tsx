@@ -1,422 +1,394 @@
-import { useState } from 'react';
+// Portfolio overview.
+//
+// Structured as an inverted pyramid, because the question an operator opens
+// this page with is "is anything wrong, and where?" - not "show me ten
+// numbers":
+//
+//   1. Attention  - only real, actionable problems. Empty when all is well.
+//   2. Today      - the few figures worth a glance.
+//   3. Properties - a scannable table, one row per site, drill-down from there.
+//
+// All data is live from the local backend. Where a figure has no source yet it
+// renders as "—" rather than a plausible-looking invention; a fabricated
+// number on an operations screen is worse than a blank, because it looks
+// authoritative and cannot be acted on.
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { Building2, Zap, Droplet, AlertTriangle, Home, TrendingUp, TrendingDown, Camera, Wifi, Search, DollarSign, Target, Shield, Users } from 'lucide-react';
-import { api } from '../lib/api.local';
+import {
+  AlertTriangle,
+  Building2,
+  CheckCircle2,
+  ChevronRight,
+  Cpu,
+  DollarSign,
+  Droplet,
+  Loader2,
+  RefreshCw,
+  Zap,
+} from 'lucide-react';
+import { platformApi } from '../lib/platformApi';
+import { laundryApi } from '../lib/laundryApi';
+
+const REFRESH_MS = 20000;
 
 export default function Dashboard() {
-  const [searchQuery, setSearchQuery] = useState('');
-
-  const { data: properties = [], isLoading: propertiesLoading } = useQuery({
-    queryKey: ['properties'],
-    queryFn: () => api.getProperties(),
+  const properties = useQuery({
+    queryKey: ['platform', 'properties'],
+    queryFn: platformApi.properties,
+    refetchInterval: REFRESH_MS,
   });
 
-  const { data: alerts = [] } = useQuery({
-    queryKey: ['alerts', 'active'],
-    queryFn: () => api.getAlerts({ status: 'active', limit: 10 }),
+  const alerts = useQuery({
+    queryKey: ['platform', 'alerts'],
+    queryFn: () => platformApi.alerts('active', 25),
+    refetchInterval: REFRESH_MS,
   });
 
-  const activeAlerts = alerts.filter(a => a.status === 'active');
-  const criticalAlerts = activeAlerts.filter(a => a.severity === 'critical');
+  const laundry = useQuery({
+    queryKey: ['platform', 'laundry-overview'],
+    queryFn: () => laundryApi.getOverview(),
+    refetchInterval: REFRESH_MS,
+    retry: false,
+  });
 
-  // Portfolio-wide KPIs
-  const totalUnits = properties.reduce((sum, p) => sum + (p.units_count || 0), 0);
-  const occupiedUnits = properties.reduce((sum, p) => sum + (p.occupied_units || 0), 0);
-  const occupancyRate = totalUnits > 0 ? ((occupiedUnits / totalUnits) * 100).toFixed(1) : '0';
-  const totalElectricCost = properties.reduce((sum, p) => sum + (p.monthly_electric_cost || 0), 0);
-  const totalWaterCost = properties.reduce((sum, p) => sum + (p.monthly_water_cost || 0), 0);
-  const totalSavingsYTD = properties.reduce((sum, p) => sum + (p.estimated_savings_ytd || 0), 0);
-  const avgEfficiency = properties.length > 0
-    ? Math.round(properties.reduce((sum, p) => {
-        const eff = (p.water_efficiency_score && p.electric_efficiency_score)
-          ? (p.water_efficiency_score + p.electric_efficiency_score) / 2
-          : 85;
-        return sum + eff;
-      }, 0) / properties.length)
-    : 0;
-  const totalDevicesOnline = properties.reduce((sum, p) => sum + (p.devices_online || 0), 0);
-  const totalDevices = properties.reduce((sum, p) => sum + (p.devices_total || 0), 0);
-  const leaksPrevented = properties.reduce((sum, p) => sum + (p.leak_alerts_prevented || 0), 0);
+  const health = useQuery({
+    queryKey: ['platform', 'health'],
+    queryFn: platformApi.health,
+    refetchInterval: REFRESH_MS,
+  });
 
-  // Filter properties based on search query (includes property name, address, and unit count)
-  const filteredProperties = properties.filter(property => {
-    const query = searchQuery.toLowerCase();
+  if (properties.isLoading) {
     return (
-      property.name.toLowerCase().includes(query) ||
-      property.address?.toLowerCase().includes(query) ||
-      property.id.toLowerCase().includes(query) ||
-      `${property.units_count} units`.toLowerCase().includes(query)
-    );
-  });
-
-  // Filter alerts based on search query
-  const filteredAlerts = activeAlerts.filter(alert => {
-    const query = searchQuery.toLowerCase();
-    return (
-      alert.title.toLowerCase().includes(query) ||
-      alert.message.toLowerCase().includes(query) ||
-      alert.property_name?.toLowerCase().includes(query) ||
-      alert.building_name?.toLowerCase().includes(query) ||
-      alert.unit_number?.toLowerCase().includes(query)
-    );
-  });
-
-  if (propertiesLoading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="text-muted-foreground">Loading...</div>
+      <div className="flex items-center justify-center py-20 text-sm text-muted-foreground">
+        <Loader2 className="h-4 w-4 animate-spin mr-2" />
+        Loading portfolio
       </div>
     );
   }
 
+  const sites = properties.data ?? [];
+  const activeAlerts = alerts.data ?? [];
+  const laundryData = laundry.data;
+
+  // Every item here is a real condition derived from live data, with a route
+  // to the page where it can be dealt with.
+  const attention: Array<{ severity: 'critical' | 'warn'; text: string; to: string }> = [];
+
+  const critical = activeAlerts.filter((a) => a.severity === 'critical');
+  if (critical.length) {
+    attention.push({
+      severity: 'critical',
+      text: `${critical.length} critical alert${critical.length > 1 ? 's' : ''} unresolved`,
+      to: '/alerts',
+    });
+  }
+  const otherAlerts = activeAlerts.length - critical.length;
+  if (otherAlerts > 0) {
+    attention.push({
+      severity: 'warn',
+      text: `${otherAlerts} active alert${otherAlerts > 1 ? 's' : ''}`,
+      to: '/alerts',
+    });
+  }
+
+  if (health.data && health.data.database !== 'connected') {
+    attention.push({ severity: 'critical', text: 'Database is unreachable', to: '/admin/platform' });
+  }
+
+  if (laundryData) {
+    const offline = laundryData.machines_total - laundryData.machines_online;
+    if (offline > 0) {
+      attention.push({
+        severity: 'critical',
+        text: `${offline} laundry cabinet${offline > 1 ? 's' : ''} offline — cannot take payments`,
+        to: '/laundry',
+      });
+    }
+    if (laundryData.vends_failed_today > 0) {
+      attention.push({
+        severity: 'warn',
+        text: `${laundryData.vends_failed_today} failed vend${laundryData.vends_failed_today > 1 ? 's' : ''} today`,
+        to: '/laundry',
+      });
+    }
+    if (laundryData.pockets_out_of_order > 0) {
+      attention.push({
+        severity: 'warn',
+        text: `${laundryData.pockets_out_of_order} machine${laundryData.pockets_out_of_order > 1 ? 's' : ''} out of order`,
+        to: '/laundry',
+      });
+    }
+  }
+
+  const totalUnits = sites.reduce((sum, p) => sum + (p.units_count || 0), 0);
+  const occupied = sites.reduce((sum, p) => sum + (p.occupied_units || 0), 0);
+  const devicesOnline = sites.reduce((sum, p) => sum + (p.devices_online || 0), 0);
+  const devicesTotal = sites.reduce((sum, p) => sum + (p.devices_total || 0), 0);
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div className="flex items-center gap-4">
-          <img
-            src="/sabin-cdc-logo.jpg"
-            alt="Sabin CDC"
-            className="h-10 sm:h-12 w-auto object-contain rounded"
-          />
-          <h1 className="text-3xl font-bold text-foreground">Portfolio Overview</h1>
+    <div className="space-y-5">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        {/* The logo lives in the header; repeating it here was duplicate
+            branding competing with the page title. */}
+        <div className="min-w-0">
+          <h1 className="text-xl font-semibold text-foreground">Portfolio Overview</h1>
+          <p className="text-xs text-muted-foreground">
+            {sites.length} propert{sites.length === 1 ? 'y' : 'ies'} · updates every 20s
+          </p>
         </div>
-        
-        {/* Search Bar */}
-        <div className="relative w-full sm:w-96">
-          <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-            <Search className="h-5 w-5 text-muted-foreground" />
-          </div>
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="block w-full pl-10 pr-3 py-2 border border-border rounded-md leading-5 bg-card text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary sm:text-sm"
-            placeholder="Search properties, units, alerts..."
-          />
-        </div>
-      </div>
+        <button
+          onClick={() => {
+            properties.refetch();
+            alerts.refetch();
+            laundry.refetch();
+            health.refetch();
+          }}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded border border-border text-foreground hover:bg-accent"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${properties.isFetching ? 'animate-spin' : ''}`} />
+          Refresh
+        </button>
+      </header>
 
-      {/* Summary Stats */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-        <div className="metric-card">
-          <div className="flex items-center">
-            <div className="flex-shrink-0">
-              <div className="p-3 bg-primary/10 rounded-lg">
-                <Home className="h-6 w-6 text-primary" />
-              </div>
-            </div>
-            <div className="ml-5 w-0 flex-1">
-              <dl>
-                <dt className="text-sm font-medium text-muted-foreground truncate">Properties</dt>
-                <dd className="text-3xl font-bold gradient-text">{properties.length}</dd>
-              </dl>
-            </div>
+      {/* 1 — Attention */}
+      <section
+        className={`border rounded-md ${
+          attention.length === 0
+            ? 'border-emerald-500/30 bg-emerald-500/5'
+            : attention.some((a) => a.severity === 'critical')
+              ? 'border-red-500/30 bg-red-500/5'
+              : 'border-amber-500/30 bg-amber-500/5'
+        }`}
+      >
+        {attention.length === 0 ? (
+          <div className="flex items-center gap-2 px-4 py-3">
+            <CheckCircle2 className="h-4 w-4 text-emerald-500 flex-shrink-0" />
+            <span className="text-sm text-foreground">
+              No active alerts and all monitored equipment is reporting.
+            </span>
           </div>
-        </div>
-
-        <div className="metric-card">
-          <div className="flex items-center">
-            <div className="flex-shrink-0">
-              <div className="p-3 bg-primary/10 rounded-lg">
-                <Building2 className="h-6 w-6 text-primary" />
-              </div>
-            </div>
-            <div className="ml-5 w-0 flex-1">
-              <dl>
-                <dt className="text-sm font-medium text-muted-foreground truncate">Total Units</dt>
-                <dd className="text-3xl font-bold gradient-text">
-                  {properties.reduce((sum, p) => sum + (p.units_count || 0), 0)}
-                </dd>
-              </dl>
-            </div>
-          </div>
-        </div>
-
-        <div className="metric-card">
-          <div className="flex items-center">
-            <div className="flex-shrink-0">
-              <div className={`p-3 rounded-lg ${criticalAlerts.length > 0 ? 'bg-destructive/10' : 'bg-muted'}`}>
-                <AlertTriangle className={`h-6 w-6 ${criticalAlerts.length > 0 ? 'text-destructive' : 'text-muted-foreground'}`} />
-              </div>
-            </div>
-            <div className="ml-5 w-0 flex-1">
-              <dl>
-                <dt className="text-sm font-medium text-muted-foreground truncate">Active Alerts</dt>
-                <dd className={`text-3xl font-bold ${activeAlerts.length > 0 ? 'text-destructive' : 'gradient-text'}`}>
-                  {activeAlerts.length}
-                </dd>
-              </dl>
-            </div>
-          </div>
-        </div>
-
-        <div className="metric-card">
-          <div className="flex items-center">
-            <div className="flex-shrink-0">
-              <div className="p-3 bg-success/10 rounded-lg">
-                <TrendingUp className="h-6 w-6 text-success" />
-              </div>
-            </div>
-            <div className="ml-5 w-0 flex-1">
-              <dl>
-                <dt className="text-sm font-medium text-muted-foreground truncate">Status</dt>
-                <dd className="text-lg font-bold text-success animate-slide-in">Operational</dd>
-              </dl>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Portfolio KPI Bar */}
-      <div className="bg-card border border-border rounded-xl shadow-sm overflow-hidden">
-        <div className="px-4 py-3 border-b border-border bg-muted/30">
-          <h2 className="text-sm font-semibold text-foreground uppercase tracking-wider">Portfolio Performance</h2>
-        </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-x divide-y sm:divide-y-0 divide-border">
-          <div className="p-4 text-center">
-            <div className="flex items-center justify-center mb-1">
-              <Zap className="h-4 w-4 text-yellow-500 dark:text-yellow-400 mr-1" />
-              <span className="text-xs font-medium text-muted-foreground">Electric / mo</span>
-            </div>
-            <p className="text-xl font-bold text-foreground">${totalElectricCost.toLocaleString()}</p>
-          </div>
-          <div className="p-4 text-center">
-            <div className="flex items-center justify-center mb-1">
-              <Droplet className="h-4 w-4 text-primary mr-1" />
-              <span className="text-xs font-medium text-muted-foreground">Water / mo</span>
-            </div>
-            <p className="text-xl font-bold text-foreground">${totalWaterCost.toLocaleString()}</p>
-          </div>
-          <div className="p-4 text-center">
-            <div className="flex items-center justify-center mb-1">
-              <DollarSign className="h-4 w-4 text-green-500 dark:text-green-400 mr-1" />
-              <span className="text-xs font-medium text-muted-foreground">Savings YTD</span>
-            </div>
-            <p className="text-xl font-bold text-success">${totalSavingsYTD.toLocaleString()}</p>
-          </div>
-          <div className="p-4 text-center">
-            <div className="flex items-center justify-center mb-1">
-              <Users className="h-4 w-4 text-primary mr-1" />
-              <span className="text-xs font-medium text-muted-foreground">Occupancy</span>
-            </div>
-            <p className="text-xl font-bold text-foreground">{occupancyRate}%</p>
-          </div>
-          <div className="p-4 text-center">
-            <div className="flex items-center justify-center mb-1">
-              <Target className="h-4 w-4 text-primary mr-1" />
-              <span className="text-xs font-medium text-muted-foreground">Efficiency</span>
-            </div>
-            <p className="text-xl font-bold text-foreground">{avgEfficiency}<span className="text-sm text-muted-foreground">/100</span></p>
-          </div>
-          <div className="p-4 text-center">
-            <div className="flex items-center justify-center mb-1">
-              <Shield className="h-4 w-4 text-primary mr-1" />
-              <span className="text-xs font-medium text-muted-foreground">Leaks Caught</span>
-            </div>
-            <p className="text-xl font-bold text-success">{leaksPrevented}</p>
-          </div>
-        </div>
-      </div>
-
-      {criticalAlerts.length > 0 && (
-        <div className="bg-red-50 dark:bg-red-900/20 border-l-4 border-red-400 dark:border-red-500 p-4">
-          <div className="flex">
-            <div className="flex-shrink-0">
-              <AlertTriangle className="h-5 w-5 text-red-400" />
-            </div>
-            <div className="ml-3">
-              <p className="text-sm text-red-700 dark:text-red-300">
-                You have {criticalAlerts.length} critical alert{criticalAlerts.length !== 1 ? 's' : ''} requiring immediate attention.
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Properties Grid */}
-      <div className="bg-card shadow rounded-lg border border-border">
-        <div className="px-4 py-5 sm:p-6">
-          <h2 className="text-lg font-medium text-foreground mb-4">
-            Properties {searchQuery && `(${filteredProperties.length} results)`}
-          </h2>
-          {filteredProperties.length === 0 && searchQuery ? (
-            <div className="text-center py-12">
-              <p className="text-muted-foreground">No properties found matching "{searchQuery}"</p>
-              <button
-                onClick={() => setSearchQuery('')}
-                className="mt-2 text-sm text-primary hover:underline"
-              >
-                Clear search
-              </button>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-              {filteredProperties.map((property) => (
+        ) : (
+          <div className="divide-y divide-border/40">
+            {attention.map((item, index) => (
               <Link
-                key={property.id}
-                to={`/properties/${property.id}`}
-                className="relative dashboard-card p-4 sm:p-5 group"
+                key={index}
+                to={item.to}
+                className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-accent/40 transition-colors"
               >
-                {(property.active_alerts ?? 0) > 0 && (
-                  <span className="absolute top-3 right-3 status-indicator bg-destructive text-destructive-foreground">
-                    {property.active_alerts ?? 0} alerts
-                  </span>
-                )}
-                <div className="space-y-3">
-                  <div className="flex items-center space-x-3">
-                    <div className="flex-shrink-0">
-                      <div className="p-2 bg-primary/10 rounded-lg">
-                        <Building2 className="h-8 w-8 text-primary" />
-                      </div>
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-base font-bold text-foreground">{property.name}</p>
-                      <p className="text-sm text-muted-foreground truncate">{property.address}</p>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-4 text-sm">
-                    <div className="bg-muted/50 rounded-lg p-2">
-                      <p className="text-muted-foreground text-xs">Units</p>
-                      <p className="font-bold text-foreground">{property.units_count}</p>
-                    </div>
-                    <div className="bg-muted/50 rounded-lg p-2">
-                      <p className="text-muted-foreground text-xs">Buildings</p>
-                      <p className="font-bold text-foreground">{property.buildings_count}</p>
-                    </div>
-                  </div>
-                  {property.estimated_savings_ytd && (
-                    <div className="bg-success/10 rounded-lg p-2 text-center">
-                      <p className="text-sm font-bold text-success">
-                        ${property.estimated_savings_ytd.toLocaleString()} YTD savings
-                      </p>
-                    </div>
-                  )}
-                </div>
+                <span className="flex items-center gap-2 min-w-0">
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full flex-shrink-0 ${
+                      item.severity === 'critical' ? 'bg-red-500' : 'bg-amber-500'
+                    }`}
+                  />
+                  <span className="text-sm text-foreground">{item.text}</span>
+                </span>
+                <ChevronRight className="h-4 w-4 text-muted-foreground flex-shrink-0" />
               </Link>
             ))}
-            </div>
-          )}
-        </div>
+          </div>
+        )}
+      </section>
+
+      {/* 2 — Today */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <Metric
+          icon={Building2}
+          label="Units"
+          value={totalUnits > 0 ? String(totalUnits) : '—'}
+          sub={totalUnits > 0 ? `${occupied} occupied` : 'no units recorded'}
+        />
+        <Metric
+          icon={Cpu}
+          label="Devices online"
+          value={devicesTotal > 0 ? `${devicesOnline}/${devicesTotal}` : '—'}
+          sub={devicesTotal > 0 ? 'metering + laundry' : 'none registered'}
+          tone={devicesTotal > 0 && devicesOnline < devicesTotal ? 'warn' : 'default'}
+        />
+        <Metric
+          icon={DollarSign}
+          label="Laundry today"
+          value={laundryData ? `$${laundryData.revenue_today.toFixed(2)}` : '—'}
+          sub={laundryData ? `${laundryData.cycles_today} cycles` : 'unavailable'}
+          tone="good"
+        />
+        <Metric
+          icon={AlertTriangle}
+          label="Active alerts"
+          value={String(activeAlerts.length)}
+          sub={critical.length ? `${critical.length} critical` : 'none critical'}
+          tone={activeAlerts.length > 0 ? 'warn' : 'default'}
+        />
       </div>
 
-      {/* UniFi Integration Section */}
-      <div className="bg-card shadow rounded-lg border border-border">
-        <div className="px-4 py-5 sm:p-6">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center space-x-3">
-              <div className="flex items-center justify-center w-10 h-10 bg-primary rounded-lg">
-                <Wifi className="h-6 w-6 text-primary-foreground" />
-              </div>
-              <div>
-                <h2 className="text-lg font-medium text-foreground">UniFi Integration</h2>
-                <p className="text-sm text-muted-foreground">Protect • AlarmHub • Access</p>
-              </div>
-            </div>
-            <Link
-              to="/integrations/unifi"
-              className="text-sm font-medium text-primary hover:opacity-80"
-            >
-              View Details →
+      {/* 3 — Properties */}
+      <section className="border border-border rounded-md bg-card">
+        <header className="flex items-center justify-between px-4 py-2.5 border-b border-border">
+          <h2 className="text-[13px] font-semibold text-foreground">Properties</h2>
+          <span className="text-xs text-muted-foreground">{sites.length}</span>
+        </header>
+
+        {sites.length === 0 ? (
+          <div className="px-4 py-10 text-center">
+            <Building2 className="h-7 w-7 text-muted-foreground mx-auto mb-2" />
+            <p className="text-sm text-foreground">No properties yet</p>
+            <p className="text-xs text-muted-foreground mt-1">
+              Provision one from{' '}
+              <Link to="/laundry" className="text-primary hover:underline">
+                Laundry → Add location
+              </Link>
+              , or add it through the API.
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr className="text-[10px] uppercase tracking-wider text-muted-foreground border-b border-border">
+                  <th className="text-left font-medium px-4 py-1.5">Property</th>
+                  <th className="text-right font-medium px-3 py-1.5">Units</th>
+                  <th className="text-right font-medium px-3 py-1.5">Occupied</th>
+                  <th className="text-right font-medium px-3 py-1.5">Devices</th>
+                  <th className="text-right font-medium px-3 py-1.5">Electricity</th>
+                  <th className="text-right font-medium px-3 py-1.5">Water</th>
+                  <th className="text-right font-medium px-4 py-1.5">Alerts</th>
+                </tr>
+              </thead>
+              <tbody>
+                {sites.map((property) => (
+                  <tr key={property.id} className="border-b border-border/50 last:border-0 hover:bg-accent/30">
+                    <td className="px-4 py-2">
+                      <Link to={`/properties/${property.id}`} className="group">
+                        <div className="text-sm text-foreground group-hover:text-primary">
+                          {property.name}
+                        </div>
+                        <div className="text-[11px] text-muted-foreground truncate max-w-xs">
+                          {property.address || property.id}
+                        </div>
+                      </Link>
+                    </td>
+                    <td className="px-3 py-2 text-right text-sm font-mono text-foreground">
+                      {property.units_count || '—'}
+                    </td>
+                    <td className="px-3 py-2 text-right text-sm font-mono text-muted-foreground">
+                      {property.units_count
+                        ? `${Math.round((property.occupied_units / property.units_count) * 100)}%`
+                        : '—'}
+                    </td>
+                    <td className="px-3 py-2 text-right text-sm font-mono">
+                      {property.devices_total ? (
+                        <span
+                          className={
+                            property.devices_online < property.devices_total
+                              ? 'text-amber-500'
+                              : 'text-foreground'
+                          }
+                        >
+                          {property.devices_online}/{property.devices_total}
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 text-right text-sm font-mono text-muted-foreground">
+                      {property.total_electric_kwh
+                        ? `${Math.round(property.total_electric_kwh)} kWh`
+                        : '—'}
+                    </td>
+                    <td className="px-3 py-2 text-right text-sm font-mono text-muted-foreground">
+                      {property.total_water_gallons
+                        ? `${Math.round(property.total_water_gallons)} gal`
+                        : '—'}
+                    </td>
+                    <td className="px-4 py-2 text-right">
+                      {property.active_alerts > 0 ? (
+                        <span className="text-xs px-1.5 py-0.5 rounded bg-red-500/10 text-red-500 font-medium">
+                          {property.active_alerts}
+                        </span>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">0</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {sites.length > 0 && totalUnits === 0 && (
+          <div className="px-4 py-2.5 border-t border-border text-[11px] text-muted-foreground">
+            Unit and meter data will populate once in-unit devices are commissioned. Laundry data
+            is live now.
+          </div>
+        )}
+      </section>
+
+      {/* Recent alerts, only when there are any */}
+      {activeAlerts.length > 0 && (
+        <section className="border border-border rounded-md bg-card">
+          <header className="flex items-center justify-between px-4 py-2.5 border-b border-border">
+            <h2 className="text-[13px] font-semibold text-foreground">Recent alerts</h2>
+            <Link to="/alerts" className="text-xs text-primary hover:underline">
+              View all
             </Link>
-          </div>
-          
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
-            <div className="bg-muted/50 rounded-lg p-4">
-              <div className="flex items-center space-x-2">
-                <Camera className="h-5 w-5 text-muted-foreground" />
-                <p className="text-sm font-medium text-muted-foreground">Cameras</p>
-              </div>
-              <p className="mt-2 text-2xl font-semibold text-foreground">12</p>
-              <p className="text-xs text-muted-foreground mt-1">All online</p>
-            </div>
-            
-            <div className="bg-muted/50 rounded-lg p-4">
-              <div className="flex items-center space-x-2">
-                <Droplet className="h-5 w-5 text-muted-foreground" />
-                <p className="text-sm font-medium text-muted-foreground">Leak Sensors</p>
-              </div>
-              <p className="mt-2 text-2xl font-semibold text-foreground">24</p>
-              <p className="text-xs text-muted-foreground mt-1">23 online</p>
-            </div>
-            
-            <div className="bg-muted/50 rounded-lg p-4">
-              <div className="flex items-center space-x-2">
-                <AlertTriangle className="h-5 w-5 text-muted-foreground" />
-                <p className="text-sm font-medium text-muted-foreground">Events Today</p>
-              </div>
-              <p className="mt-2 text-2xl font-semibold text-foreground">47</p>
-              <p className="text-xs text-success mt-1">3 correlated</p>
-            </div>
-            
-            <div className="bg-muted/50 rounded-lg p-4">
-              <div className="flex items-center space-x-2">
-                <TrendingUp className="h-5 w-5 text-muted-foreground" />
-                <p className="text-sm font-medium text-muted-foreground">Prevented Losses</p>
-              </div>
-              <p className="mt-2 text-2xl font-semibold text-foreground">$8.2K</p>
-              <p className="text-xs text-muted-foreground mt-1">This month</p>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {filteredAlerts.length > 0 && (
-        <div className="bg-card shadow rounded-lg border border-border">
-          <div className="px-4 py-5 sm:p-6">
-            <h2 className="text-lg font-medium text-foreground mb-4">
-              Recent Alerts {searchQuery && `(${filteredAlerts.length} results)`}
-            </h2>
-            <div className="space-y-3">
-              {filteredAlerts.slice(0, 5).map((alert) => (
-                <div
-                  key={alert.id}
-                  className={`p-4 rounded-lg border-l-4 ${
+          </header>
+          <div className="divide-y divide-border/50">
+            {activeAlerts.slice(0, 6).map((alert) => (
+              <div key={alert.id} className="px-4 py-2.5 flex items-start gap-3">
+                <span
+                  className={`h-1.5 w-1.5 rounded-full mt-1.5 flex-shrink-0 ${
                     alert.severity === 'critical'
-                      ? 'bg-red-50 dark:bg-red-900/20 border-red-500'
+                      ? 'bg-red-500'
                       : alert.severity === 'high'
-                      ? 'bg-orange-50 dark:bg-orange-900/20 border-orange-500'
-                      : alert.severity === 'medium'
-                      ? 'bg-yellow-50 dark:bg-yellow-900/20 border-yellow-500'
-                      : 'bg-blue-50 dark:bg-blue-900/20 border-blue-500'
+                        ? 'bg-amber-500'
+                        : 'bg-slate-400'
                   }`}
-                >
-                  <div className="flex items-start justify-between">
-                    <div className="flex-1">
-                      <p className="text-sm font-medium text-foreground">{alert.title}</p>
-                      <p className="mt-1 text-sm text-muted-foreground">{alert.message}</p>
-                      <p className="mt-2 text-xs text-muted-foreground">
-                        {alert.property_name} - {alert.building_name} - Unit {alert.unit_number}
-                      </p>
-                    </div>
-                    <span
-                      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
-                        alert.severity === 'critical'
-                          ? 'bg-red-100 dark:bg-red-900/50 text-red-800 dark:text-red-300'
-                          : alert.severity === 'high'
-                          ? 'bg-orange-100 dark:bg-orange-900/50 text-orange-800 dark:text-orange-300'
-                          : alert.severity === 'medium'
-                          ? 'bg-yellow-100 dark:bg-yellow-900/50 text-yellow-800 dark:text-yellow-300'
-                          : 'bg-blue-100 dark:bg-blue-900/50 text-blue-800 dark:text-blue-300'
-                      }`}
-                    >
-                      {alert.severity}
-                    </span>
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm text-foreground">{alert.title}</div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {[alert.property_name, alert.building_name, alert.unit_number]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </div>
                 </div>
-              ))}
-            </div>
-            <div className="mt-4">
-              <Link
-                to="/alerts"
-                className="text-sm font-medium text-primary hover:opacity-80"
-              >
-                View all alerts →
-              </Link>
-            </div>
+                <span className="text-[11px] text-muted-foreground whitespace-nowrap">
+                  {new Date(alert.created_at).toLocaleTimeString()}
+                </span>
+              </div>
+            ))}
           </div>
-        </div>
+        </section>
       )}
+    </div>
+  );
+}
+
+function Metric({
+  icon: Icon,
+  label,
+  value,
+  sub,
+  tone = 'default',
+}: {
+  icon: any;
+  label: string;
+  value: string;
+  sub: string;
+  tone?: 'default' | 'good' | 'warn';
+}) {
+  const valueTone =
+    tone === 'good' ? 'text-emerald-500' : tone === 'warn' ? 'text-amber-500' : 'text-foreground';
+
+  return (
+    <div className="border border-border rounded-md bg-card px-3 py-2.5">
+      <div className="flex items-center justify-between">
+        <span className="text-[11px] text-muted-foreground">{label}</span>
+        <Icon className="h-3.5 w-3.5 text-muted-foreground" />
+      </div>
+      <div className={`text-xl font-semibold mt-0.5 ${valueTone}`}>{value}</div>
+      <div className="text-[11px] text-muted-foreground truncate">{sub}</div>
     </div>
   );
 }

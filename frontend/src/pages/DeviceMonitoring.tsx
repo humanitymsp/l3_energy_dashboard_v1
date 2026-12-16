@@ -31,9 +31,9 @@ export default function DeviceMonitoring() {
   const ecodirectDevices = devices.filter((d: any) => d.type.startsWith('ecodirect'));
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div>
-        <h1 className="text-3xl font-bold text-foreground">Device Monitoring</h1>
+        <h1 className="text-xl font-semibold text-foreground">Device Monitoring</h1>
         <p className="text-muted-foreground mt-1">Real-time monitoring of Shelly and Dragino sensors</p>
       </div>
 
@@ -41,7 +41,7 @@ export default function DeviceMonitoring() {
       <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
         <div className="bg-card overflow-hidden shadow rounded-lg border border-border p-5">
           <div className="flex items-center">
-            <Zap className="h-6 w-6 text-primary mr-3" />
+            <Zap className="h-4 w-4 text-primary mr-3" />
             <div>
               <dt className="text-sm font-medium text-muted-foreground">Shelly Devices</dt>
               <dd className="text-2xl font-semibold text-foreground">{summary.shelly_count || 0}</dd>
@@ -51,7 +51,7 @@ export default function DeviceMonitoring() {
 
         <div className="bg-card overflow-hidden shadow rounded-lg border border-border p-5">
           <div className="flex items-center">
-            <Droplet className="h-6 w-6 text-primary mr-3" />
+            <Droplet className="h-4 w-4 text-primary mr-3" />
             <div>
               <dt className="text-sm font-medium text-muted-foreground">Dragino Sensors</dt>
               <dd className="text-2xl font-semibold text-foreground">{summary.ecodirect_count || 0}</dd>
@@ -61,7 +61,7 @@ export default function DeviceMonitoring() {
 
         <div className="bg-card overflow-hidden shadow rounded-lg border border-border p-5">
           <div className="flex items-center">
-            <CheckCircle className="h-6 w-6 text-success mr-3" />
+            <CheckCircle className="h-4 w-4 text-success mr-3" />
             <div>
               <dt className="text-sm font-medium text-muted-foreground">Online</dt>
               <dd className="text-2xl font-semibold text-success">{summary.online || 0}</dd>
@@ -71,7 +71,7 @@ export default function DeviceMonitoring() {
 
         <div className="bg-card overflow-hidden shadow rounded-lg border border-border p-5">
           <div className="flex items-center">
-            <AlertTriangle className="h-6 w-6 text-destructive mr-3" />
+            <AlertTriangle className="h-4 w-4 text-destructive mr-3" />
             <div>
               <dt className="text-sm font-medium text-muted-foreground">With Alerts</dt>
               <dd className="text-2xl font-semibold text-destructive">{summary.with_alerts || 0}</dd>

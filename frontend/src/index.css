@@ -176,3 +176,25 @@
     font-size: 16px; /* Prevents zoom on iOS */
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Overflow containment
+   ---------------------------------------------------------------------------
+   Long unbroken technical strings - QR URLs, certificate fingerprints, MQTT
+   topics, UUIDs - have no break opportunity, so by default they widen their
+   container and push the whole page sideways. Allow them to break anywhere.
+
+   Deliberately NOT using `overflow-x: hidden` on html/body: that creates a
+   scroll container which breaks `position: sticky` on the top nav, and it
+   hides overflowing content instead of making it reachable. Wide panels opt
+   into their own `overflow-x-auto` instead.
+--------------------------------------------------------------------------- */
+code,
+pre {
+  overflow-wrap: anywhere;
+}
+
+/* A table must never be the reason the page scrolls; its wrapper handles it. */
+table {
+  max-width: 100%;
+}

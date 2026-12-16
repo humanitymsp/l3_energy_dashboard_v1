@@ -61,7 +61,7 @@ async function baseHandler(
   }
 }
 
-async function getProperties(params: any): Promise<APIGatewayProxyResult> {
+async function getProperties(_params: any): Promise<APIGatewayProxyResult> {
   const result = await query<Property>(`
     SELECT p.*, 
            COUNT(DISTINCT b.id) as building_count,

@@ -17,6 +17,10 @@
     "test": "npm run test --workspaces",
     "dev": "concurrently \"npm run dev:backend\" \"npm run dev:frontend\"",
     "setup": "node scripts/dev-setup.js",
+    "dev:stack": "node scripts/dev-stack.mjs",
+    "dev:stack:reset": "node scripts/dev-stack.mjs --reset",
+    "dev:sim": "node scripts/laundry-sim.mjs",
+    "seed:laundry": "node scripts/seed-laundry.mjs",
     "docker:up": "docker-compose up -d",
     "docker:down": "docker-compose down",
     "docker:logs": "docker-compose logs -f",
@@ -41,6 +45,8 @@
     "yarn": "^1.22.22"
   },
   "devDependencies": {
-    "concurrently": "^8.2.2"
+    "aedes": "^0.51.3",
+    "concurrently": "^8.2.2",
+    "embedded-postgres": "^17.12.0-beta.19"
   }
 }

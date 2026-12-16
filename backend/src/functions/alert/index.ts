@@ -55,7 +55,7 @@ async function findMatchingAlertRules(anomaly: any): Promise<any[]> {
     [anomaly.metric_type, anomaly.property_id, anomaly.building_id, anomaly.unit_id]
   );
 
-  return result.rows.filter(rule => evaluateCondition(rule.condition, anomaly));
+  return result.rows.filter((rule: any) => evaluateCondition(rule.condition, anomaly));
 }
 
 function evaluateCondition(condition: any, anomaly: any): boolean {
@@ -87,7 +87,7 @@ function evaluateCondition(condition: any, anomaly: any): boolean {
   return true;
 }
 
-function shouldTriggerAlert(rule: any, anomaly: any): boolean {
+function shouldTriggerAlert(rule: any, _anomaly: any): boolean {
   if (rule.muted_until && new Date(rule.muted_until) > new Date()) {
     return false;
   }
@@ -260,7 +260,7 @@ async function getAlertRecipients(propertyId: string): Promise<string[]> {
     [propertyId]
   );
 
-  return result.rows.map(r => r.email);
+  return result.rows.map((r: any) => r.email);
 }
 
 async function getAlertPhoneNumbers(propertyId: string): Promise<string[]> {
@@ -273,5 +273,5 @@ async function getAlertPhoneNumbers(propertyId: string): Promise<string[]> {
     [propertyId]
   );
 
-  return result.rows.map(r => r.tenant_phone).filter(Boolean);
+  return result.rows.map((r: any) => r.tenant_phone).filter(Boolean);
 }

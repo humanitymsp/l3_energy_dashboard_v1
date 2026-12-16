@@ -243,7 +243,6 @@ export class UniFiClient {
     });
 
     const avgFlowRate = relevantUsage.reduce((sum, r) => sum + r.flow_rate, 0) / relevantUsage.length;
-    const maxFlowRate = Math.max(...relevantUsage.map(r => r.flow_rate));
 
     // High correlation if flow rate is elevated
     const correlationScore = avgFlowRate > 0.5 ? 0.9 : 0.3;

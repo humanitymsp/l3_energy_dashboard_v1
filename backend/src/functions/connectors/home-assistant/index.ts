@@ -4,12 +4,12 @@ import { Logger } from '@aws-lambda-powertools/logger';
 import axios from 'axios';
 import WebSocket from 'ws';
 import { query } from '../../../shared/database';
-import { IntegrationType, MetricType, ReadingStatus } from '../../../shared/types';
+import { IntegrationType, ReadingStatus } from '../../../shared/types';
 
 const logger = new Logger({ serviceName: 'ha-connector' });
 const sqsClient = new SQSClient({});
 
-export async function handler(event: ScheduledEvent, context: Context): Promise<void> {
+export async function handler(_event: ScheduledEvent, context: Context): Promise<void> {
   logger.addContext(context);
   logger.info('Home Assistant connector triggered');
 
@@ -95,7 +95,7 @@ async function getDeviceMappings(integrationId: string): Promise<any[]> {
   return result.rows;
 }
 
-async function ingestEntityState(integration: any, mapping: any, entity: any): Promise<void> {
+async function ingestEntityState(_integration: any, mapping: any, entity: any): Promise<void> {
   const deviceResult = await query(
     'SELECT d.*, p.external_id as property_external_id, b.external_id as building_external_id, u.external_id as unit_external_id FROM devices d JOIN properties p ON d.property_id = p.id LEFT JOIN buildings b ON d.building_id = b.id LEFT JOIN units u ON d.unit_id = u.id WHERE d.id = $1',
     [mapping.device_id]

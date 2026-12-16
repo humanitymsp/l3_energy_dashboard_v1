@@ -16,7 +16,7 @@ export default function PredictiveAnalytics() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-3xl font-bold text-foreground">Predictive Analytics</h1>
+          <h1 className="text-xl font-semibold text-foreground">Predictive Analytics</h1>
           <p className="mt-2 text-sm text-muted-foreground">
             AI-powered insights and forecasting
           </p>

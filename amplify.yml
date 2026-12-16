@@ -6,6 +6,27 @@ frontend:
         - npm install --prefix frontend
     build:
       commands:
+        # Vite inlines VITE_* vars at BUILD time, so they must exist as Amplify
+        # environment variables (App settings -> Environment variables), not as
+        # runtime config. Required:
+        #
+        #   VITE_API_ENDPOINT    https URL of the backend this build talks to.
+        #                        Amplify serves static files only - there is no
+        #                        proxy - so a relative /api would 404.
+        #   VITE_LAUNDRY_API_KEY laundry write key (see the note below).
+        #   VITE_ENABLE_FLEET    'true' to show the Fleet nav item when this
+        #                        build points at a fleet hub.
+        #
+        # Fail the build early with a clear message rather than shipping a
+        # bundle that silently calls the wrong origin.
+        - |
+          if [ -z "$VITE_API_ENDPOINT" ]; then
+            echo "ERROR: VITE_API_ENDPOINT is not set."
+            echo "Set it in Amplify -> App settings -> Environment variables"
+            echo "to the backend URL, e.g. https://api.example.com"
+            exit 1
+          fi
+        - echo "Building against API $VITE_API_ENDPOINT"
         - npm run build --prefix frontend
   artifacts:
     baseDirectory: frontend/dist
@@ -14,3 +35,12 @@ frontend:
   cache:
     paths:
       - frontend/node_modules/**/*
+
+# NOTE: this app is a single-page application using client-side routing, so
+# Amplify needs a 200-rewrite from every unmatched path to /index.html.
+# Without it, deep links such as /laundry and the QR target
+# /machine/SABIN-001-W return 404 on a hard load.
+#
+# Rewrite rules cannot be declared in amplify.yml - configure them once in the
+# console (App settings -> Rewrites and redirects) or via the CLI. See
+# docs/AMPLIFY_DEPLOYMENT.md for the exact rule.

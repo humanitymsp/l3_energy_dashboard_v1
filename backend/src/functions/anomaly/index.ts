@@ -1,7 +1,7 @@
 import { SQSEvent, Context } from 'aws-lambda';
 import { SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
 import { Logger } from '@aws-lambda-powertools/logger';
-import { query, transaction } from '../../shared/database';
+import { query } from '../../shared/database';
 import { NormalizedReading, AnomalyType, AnomalySeverity, MetricType } from '../../shared/types';
 
 const logger = new Logger({ serviceName: 'anomaly-detection' });
@@ -157,8 +157,8 @@ async function checkSpike(reading: NormalizedReading, device: any): Promise<any 
     return null;
   }
 
-  const recentValues = recentReadingsResult.rows.map(r => r.value);
-  const avgRecent = recentValues.reduce((a, b) => a + b, 0) / recentValues.length;
+  const recentValues = recentReadingsResult.rows.map((r: any) => r.value);
+  const avgRecent = recentValues.reduce((a: number, b: number) => a + b, 0) / recentValues.length;
 
   const spikeThreshold = avgRecent * 3;
 

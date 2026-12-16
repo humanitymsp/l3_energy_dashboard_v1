@@ -15,9 +15,9 @@ export default function SecurityMonitoring() {
   const deniedAccess = accessEvents.filter(e => e.eventType === 'denied').length;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div>
-        <h1 className="text-3xl font-bold text-foreground">Physical Security</h1>
+        <h1 className="text-xl font-semibold text-foreground">Physical Security</h1>
         <p className="mt-2 text-sm text-muted-foreground">
           UniFi Protect Cameras & Access Control
         </p>
@@ -26,15 +26,15 @@ export default function SecurityMonitoring() {
       {/* Summary Stats */}
       <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
         <div className="bg-card border border-border overflow-hidden shadow rounded-lg">
-          <div className="p-5">
+          <div className="px-3 py-2.5">
             <div className="flex items-center">
               <div className="flex-shrink-0">
-                <Camera className="h-6 w-6 text-primary" />
+                <Camera className="h-4 w-4 text-primary" />
               </div>
-              <div className="ml-5 w-0 flex-1">
+              <div className="ml-3 w-0 flex-1">
                 <dl>
-                  <dt className="text-sm font-medium text-muted-foreground truncate">Cameras Online</dt>
-                  <dd className="text-3xl font-semibold text-foreground">{onlineCameras}/{cameras.length}</dd>
+                  <dt className="text-[11px] text-muted-foreground truncate">Cameras Online</dt>
+                  <dd className="text-xl font-semibold text-foreground">{onlineCameras}/{cameras.length}</dd>
                 </dl>
               </div>
             </div>
@@ -42,15 +42,15 @@ export default function SecurityMonitoring() {
         </div>
 
         <div className="bg-card border border-border overflow-hidden shadow rounded-lg">
-          <div className="p-5">
+          <div className="px-3 py-2.5">
             <div className="flex items-center">
               <div className="flex-shrink-0">
-                <CheckCircle className="h-6 w-6 text-green-600 dark:text-green-400" />
+                <CheckCircle className="h-4 w-4 text-green-600 dark:text-green-400" />
               </div>
-              <div className="ml-5 w-0 flex-1">
+              <div className="ml-3 w-0 flex-1">
                 <dl>
-                  <dt className="text-sm font-medium text-muted-foreground truncate">Recording</dt>
-                  <dd className="text-3xl font-semibold text-foreground">{recordingCameras}</dd>
+                  <dt className="text-[11px] text-muted-foreground truncate">Recording</dt>
+                  <dd className="text-xl font-semibold text-foreground">{recordingCameras}</dd>
                 </dl>
               </div>
             </div>
@@ -58,15 +58,15 @@ export default function SecurityMonitoring() {
         </div>
 
         <div className="bg-card border border-border overflow-hidden shadow rounded-lg">
-          <div className="p-5">
+          <div className="px-3 py-2.5">
             <div className="flex items-center">
               <div className="flex-shrink-0">
-                <Lock className="h-6 w-6 text-purple-600 dark:text-purple-400" />
+                <Lock className="h-4 w-4 text-purple-600 dark:text-purple-400" />
               </div>
-              <div className="ml-5 w-0 flex-1">
+              <div className="ml-3 w-0 flex-1">
                 <dl>
-                  <dt className="text-sm font-medium text-muted-foreground truncate">Access Points</dt>
-                  <dd className="text-3xl font-semibold text-foreground">{onlineAccessPoints}/{accessPoints.length}</dd>
+                  <dt className="text-[11px] text-muted-foreground truncate">Access Points</dt>
+                  <dd className="text-xl font-semibold text-foreground">{onlineAccessPoints}/{accessPoints.length}</dd>
                 </dl>
               </div>
             </div>
@@ -74,15 +74,15 @@ export default function SecurityMonitoring() {
         </div>
 
         <div className="bg-card border border-border overflow-hidden shadow rounded-lg">
-          <div className="p-5">
+          <div className="px-3 py-2.5">
             <div className="flex items-center">
               <div className="flex-shrink-0">
-                <AlertTriangle className="h-6 w-6 text-red-600 dark:text-red-400" />
+                <AlertTriangle className="h-4 w-4 text-red-600 dark:text-red-400" />
               </div>
-              <div className="ml-5 w-0 flex-1">
+              <div className="ml-3 w-0 flex-1">
                 <dl>
-                  <dt className="text-sm font-medium text-muted-foreground truncate">Denied Access (24h)</dt>
-                  <dd className="text-3xl font-semibold text-foreground">{deniedAccess}</dd>
+                  <dt className="text-[11px] text-muted-foreground truncate">Denied Access (24h)</dt>
+                  <dd className="text-xl font-semibold text-foreground">{deniedAccess}</dd>
                 </dl>
               </div>
             </div>
@@ -102,7 +102,7 @@ export default function SecurityMonitoring() {
               >
                 <div className="flex items-start justify-between">
                   <div className="flex items-center space-x-3">
-                    <Camera className={`h-6 w-6 ${camera.status === 'online' ? 'text-green-600 dark:text-green-400' : 'text-muted-foreground'}`} />
+                    <Camera className={`h-4 w-4 ${camera.status === 'online' ? 'text-green-600 dark:text-green-400' : 'text-muted-foreground'}`} />
                     <div>
                       <h3 className="text-sm font-semibold text-foreground">{camera.name}</h3>
                       <p className="text-xs text-muted-foreground">{camera.model}</p>
@@ -152,7 +152,7 @@ export default function SecurityMonitoring() {
                 className="flex items-center justify-between p-4 border border-border rounded-lg"
               >
                 <div className="flex items-center space-x-4">
-                  <Lock className={`h-6 w-6 ${point.status === 'online' ? 'text-green-600 dark:text-green-400' : 'text-muted-foreground'}`} />
+                  <Lock className={`h-4 w-4 ${point.status === 'online' ? 'text-green-600 dark:text-green-400' : 'text-muted-foreground'}`} />
                   <div>
                     <h3 className="text-sm font-semibold text-foreground">{point.name}</h3>
                     <p className="text-xs text-muted-foreground">

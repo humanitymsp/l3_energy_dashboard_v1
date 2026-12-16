@@ -31,9 +31,9 @@ export default function MonitoringDashboard() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div>
-        <h1 className="text-3xl font-bold text-foreground">Unified Monitoring Dashboard</h1>
+        <h1 className="text-xl font-semibold text-foreground">Unified Monitoring Dashboard</h1>
         <p className="mt-2 text-sm text-muted-foreground">
           Single pane of glass for all property monitoring systems
         </p>
@@ -48,14 +48,14 @@ export default function MonitoringDashboard() {
               key={category.id}
               className="bg-card border border-border overflow-hidden shadow rounded-lg hover:shadow-lg transition-shadow"
             >
-              <div className="p-5">
+              <div className="px-3 py-2.5">
                 <div className="flex items-center">
                   <div className="flex-shrink-0">
                     <Icon className="h-8 w-8 text-primary" />
                   </div>
-                  <div className="ml-5 w-0 flex-1">
+                  <div className="ml-3 w-0 flex-1">
                     <dl>
-                      <dt className="text-sm font-medium text-muted-foreground truncate">
+                      <dt className="text-[11px] text-muted-foreground truncate">
                         {category.name}
                       </dt>
                       <dd className="flex items-baseline">
@@ -89,15 +89,15 @@ export default function MonitoringDashboard() {
       {/* System-Wide Stats */}
       <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
         <div className="bg-card border border-border overflow-hidden shadow rounded-lg">
-          <div className="p-5">
+          <div className="px-3 py-2.5">
             <div className="flex items-center">
               <div className="flex-shrink-0">
-                <Camera className="h-6 w-6 text-muted-foreground" />
+                <Camera className="h-4 w-4 text-muted-foreground" />
               </div>
-              <div className="ml-5 w-0 flex-1">
+              <div className="ml-3 w-0 flex-1">
                 <dl>
-                  <dt className="text-sm font-medium text-muted-foreground truncate">Total Cameras</dt>
-                  <dd className="text-3xl font-semibold text-foreground">{mockCameras.length}</dd>
+                  <dt className="text-[11px] text-muted-foreground truncate">Total Cameras</dt>
+                  <dd className="text-xl font-semibold text-foreground">{mockCameras.length}</dd>
                 </dl>
               </div>
             </div>
@@ -105,15 +105,15 @@ export default function MonitoringDashboard() {
         </div>
 
         <div className="bg-card border border-border overflow-hidden shadow rounded-lg">
-          <div className="p-5">
+          <div className="px-3 py-2.5">
             <div className="flex items-center">
               <div className="flex-shrink-0">
-                <Lock className="h-6 w-6 text-muted-foreground" />
+                <Lock className="h-4 w-4 text-muted-foreground" />
               </div>
-              <div className="ml-5 w-0 flex-1">
+              <div className="ml-3 w-0 flex-1">
                 <dl>
-                  <dt className="text-sm font-medium text-muted-foreground truncate">Access Points</dt>
-                  <dd className="text-3xl font-semibold text-foreground">{mockAccessPoints.length}</dd>
+                  <dt className="text-[11px] text-muted-foreground truncate">Access Points</dt>
+                  <dd className="text-xl font-semibold text-foreground">{mockAccessPoints.length}</dd>
                 </dl>
               </div>
             </div>
@@ -121,15 +121,15 @@ export default function MonitoringDashboard() {
         </div>
 
         <div className="bg-card border border-border overflow-hidden shadow rounded-lg">
-          <div className="p-5">
+          <div className="px-3 py-2.5">
             <div className="flex items-center">
               <div className="flex-shrink-0">
-                <Wifi className="h-6 w-6 text-muted-foreground" />
+                <Wifi className="h-4 w-4 text-muted-foreground" />
               </div>
-              <div className="ml-5 w-0 flex-1">
+              <div className="ml-3 w-0 flex-1">
                 <dl>
-                  <dt className="text-sm font-medium text-muted-foreground truncate">Network Devices</dt>
-                  <dd className="text-3xl font-semibold text-foreground">{mockNetworkStats.totalDevices}</dd>
+                  <dt className="text-[11px] text-muted-foreground truncate">Network Devices</dt>
+                  <dd className="text-xl font-semibold text-foreground">{mockNetworkStats.totalDevices}</dd>
                 </dl>
               </div>
             </div>
@@ -137,15 +137,15 @@ export default function MonitoringDashboard() {
         </div>
 
         <div className="bg-card border border-border overflow-hidden shadow rounded-lg">
-          <div className="p-5">
+          <div className="px-3 py-2.5">
             <div className="flex items-center">
               <div className="flex-shrink-0">
-                <Users className="h-6 w-6 text-muted-foreground" />
+                <Users className="h-4 w-4 text-muted-foreground" />
               </div>
-              <div className="ml-5 w-0 flex-1">
+              <div className="ml-3 w-0 flex-1">
                 <dl>
-                  <dt className="text-sm font-medium text-muted-foreground truncate">Connected Clients</dt>
-                  <dd className="text-3xl font-semibold text-foreground">{mockNetworkStats.totalClients}</dd>
+                  <dt className="text-[11px] text-muted-foreground truncate">Connected Clients</dt>
+                  <dd className="text-xl font-semibold text-foreground">{mockNetworkStats.totalClients}</dd>
                 </dl>
               </div>
             </div>
@@ -255,7 +255,7 @@ export default function MonitoringDashboard() {
               to="/monitoring/security"
               className="flex items-center p-4 border border-border rounded-lg hover:bg-muted/50 transition-colors"
             >
-              <Shield className="h-6 w-6 text-primary mr-3" />
+              <Shield className="h-4 w-4 text-primary mr-3" />
               <div>
                 <p className="text-sm font-medium text-foreground">Physical Security</p>
                 <p className="text-xs text-muted-foreground">Cameras & Access</p>
@@ -265,7 +265,7 @@ export default function MonitoringDashboard() {
               to="/monitoring/network"
               className="flex items-center p-4 border border-border rounded-lg hover:bg-muted/50 transition-colors"
             >
-              <Wifi className="h-6 w-6 text-primary mr-3" />
+              <Wifi className="h-4 w-4 text-primary mr-3" />
               <div>
                 <p className="text-sm font-medium text-foreground">Network</p>
                 <p className="text-xs text-muted-foreground">Infrastructure</p>
@@ -275,7 +275,7 @@ export default function MonitoringDashboard() {
               to="/monitoring/utilities"
               className="flex items-center p-4 border border-border rounded-lg hover:bg-muted/50 transition-colors"
             >
-              <Zap className="h-6 w-6 text-primary mr-3" />
+              <Zap className="h-4 w-4 text-primary mr-3" />
               <div>
                 <p className="text-sm font-medium text-foreground">Utilities</p>
                 <p className="text-xs text-muted-foreground">Water & Electric</p>
@@ -285,7 +285,7 @@ export default function MonitoringDashboard() {
               to="/monitoring/environmental"
               className="flex items-center p-4 border border-border rounded-lg hover:bg-muted/50 transition-colors"
             >
-              <Thermometer className="h-6 w-6 text-primary mr-3" />
+              <Thermometer className="h-4 w-4 text-primary mr-3" />
               <div>
                 <p className="text-sm font-medium text-foreground">Environmental</p>
                 <p className="text-xs text-muted-foreground">Temp & Humidity</p>

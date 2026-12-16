@@ -6,22 +6,28 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0"
+    "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
+    "sync:wiki": "node scripts-sync-wiki.mjs",
+    "prebuild": "node scripts-sync-wiki.mjs",
+    "predev": "node scripts-sync-wiki.mjs"
   },
   "dependencies": {
     "@aws-amplify/ui-react": "^6.0.0",
+    "@tanstack/react-query": "^5.17.0",
     "aws-amplify": "^6.0.0",
+    "axios": "^1.6.5",
+    "clsx": "^2.1.0",
+    "date-fns": "^3.0.6",
+    "lucide-react": "^0.303.0",
+    "qrcode.react": "^4.2.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
+    "react-markdown": "^10.1.0",
     "react-router-dom": "^6.21.0",
     "recharts": "^2.10.3",
-    "lucide-react": "^0.303.0",
-    "zustand": "^4.4.7",
-    "@tanstack/react-query": "^5.17.0",
-    "axios": "^1.6.5",
-    "date-fns": "^3.0.6",
-    "clsx": "^2.1.0",
-    "tailwind-merge": "^2.2.0"
+    "remark-gfm": "^4.0.1",
+    "tailwind-merge": "^2.2.0",
+    "zustand": "^4.4.7"
   },
   "devDependencies": {
     "@types/react": "^18.2.48",

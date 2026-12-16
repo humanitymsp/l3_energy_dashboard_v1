@@ -38,7 +38,7 @@ export default function AlertsView() {
   return (
     <div className="space-y-6">
       <div className="flex justify-between items-center">
-        <h1 className="text-3xl font-bold text-foreground">Alerts</h1>
+        <h1 className="text-xl font-semibold text-foreground">Alerts</h1>
       </div>
 
       <div className="grid grid-cols-1 gap-5 sm:grid-cols-3">

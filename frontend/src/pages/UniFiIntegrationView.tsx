@@ -89,7 +89,7 @@ export default function UniFiIntegrationView() {
     <div className="space-y-6">
       <div className="flex justify-between items-center">
         <div>
-          <h1 className="text-3xl font-bold text-foreground">UniFi Integration</h1>
+          <h1 className="text-xl font-semibold text-foreground">UniFi Integration</h1>
           <p className="text-muted-foreground mt-1">Protect, AlarmHub & Access integration with utility correlation</p>
         </div>
         <div className="flex items-center space-x-2">

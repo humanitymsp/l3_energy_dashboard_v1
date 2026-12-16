@@ -1,9 +1,11 @@
 version: '3.8'
 
 services:
-  # PostgreSQL Database
+  # PostgreSQL + TimescaleDB (self-hosted, single-node, Community/Apache-2 edition)
+  # See docs/BUILD_PLAN.md Q11 - confirm TimescaleDB license terms are acceptable
+  # for the on-prem deployment before go-live.
   postgres:
-    image: postgres:16-alpine
+    image: timescale/timescaledb:latest-pg16
     container_name: energy-dash-db
     environment:
       POSTGRES_DB: energy_dashboard
@@ -21,28 +23,6 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-    networks:
-      - energy-dash
-
-  # LocalStack for AWS services emulation
-  localstack:
-    image: localstack/localstack:latest
-    container_name: energy-dash-localstack
-    environment:
-      SERVICES: sqs,s3,secretsmanager,sns,ses,iot,cognito-idp
-      DEBUG: 1
-      DATA_DIR: /tmp/localstack/data
-      LAMBDA_EXECUTOR: local
-      DOCKER_HOST: unix:///var/run/docker.sock
-      AWS_DEFAULT_REGION: us-east-1
-      EDGE_PORT: 4566
-    ports:
-      - "4566:4566"
-      - "4571:4571"
-    volumes:
-      - localstack_data:/tmp/localstack
-      - /var/run/docker.sock:/var/run/docker.sock
-      - ./scripts/localstack-init.sh:/etc/localstack/init/ready.d/init.sh
     networks:
       - energy-dash
 

@@ -1,0 +1,19 @@
+# Production/on-site overlay - use alongside docker-compose.yml:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+# Swaps the MQTT broker to the auth+TLS profile. See config/mosquitto.prod.conf
+# and scripts/generate-mosquitto-password.sh before first use.
+version: '3.8'
+
+services:
+  mqtt:
+    volumes:
+      - ./config/mosquitto.prod.conf:/mosquitto/config/mosquitto.conf
+      - ./config/mosquitto_passwd:/mosquitto/config/mosquitto_passwd
+      - ./config/certs:/mosquitto/config/certs:ro
+      - mosquitto_data:/mosquitto/data
+      - mosquitto_logs:/mosquitto/log
+    ports:
+      - "8883:8883"
+      - "9001:9001"
+      # 1883 intentionally not published externally in prod - TLS (8883) only.

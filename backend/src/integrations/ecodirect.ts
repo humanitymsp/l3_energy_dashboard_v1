@@ -30,10 +30,8 @@ export interface EcodirectReading {
 export class EcodirectClient {
   private client: AxiosInstance;
   private devices: Map<string, EcodirectDevice> = new Map();
-  private apiKey: string;
 
   constructor(apiUrl: string, apiKey: string, devices: EcodirectDevice[]) {
-    this.apiKey = apiKey;
     this.client = axios.create({
       baseURL: apiUrl,
       timeout: 10000,

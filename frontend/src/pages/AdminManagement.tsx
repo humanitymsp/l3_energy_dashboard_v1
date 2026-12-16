@@ -165,7 +165,7 @@ export default function AdminManagement() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
         <div>
-          <h1 className="text-3xl font-bold text-foreground">Admin</h1>
+          <h1 className="text-xl font-semibold text-foreground">Admin</h1>
           <p className="text-sm text-muted-foreground mt-1">Manage properties, buildings, and devices</p>
         </div>
         <button
@@ -251,7 +251,9 @@ export default function AdminManagement() {
       )}
 
       {/* Data Table */}
-      <div className="bg-card border border-border rounded-xl overflow-hidden">
+      {/* overflow-x-auto, not overflow-hidden: these tables are wider than a
+          phone, and clipping them silently hid columns of real data. */}
+      <div className="bg-card border border-border rounded-xl overflow-x-auto">
         {activeTab === 'properties' && (
           <table className="w-full text-sm">
             <thead className="bg-muted/50 border-b border-border">

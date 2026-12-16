@@ -82,7 +82,7 @@ export default function PropertyView() {
             <ArrowLeft className="h-6 w-6" />
           </Link>
           <div>
-            <h1 className="text-3xl font-bold text-foreground">{property.name}</h1>
+            <h1 className="text-xl font-semibold text-foreground">{property.name}</h1>
             <p className="text-muted-foreground mt-1">{property.address}</p>
           </div>
         </div>

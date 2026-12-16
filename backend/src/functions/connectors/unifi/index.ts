@@ -157,7 +157,7 @@ class UniFiProtectClient {
 class UniFiAlarmHubClient {
   private client: AxiosInstance;
 
-  constructor(private config: UniFiConfig) {
+  constructor(config: UniFiConfig) {
     this.client = axios.create({
       baseURL: config.alarmHubUrl,
       timeout: 10000,
@@ -267,7 +267,7 @@ class UniFiAlarmHubClient {
 class UniFiAccessClient {
   private client: AxiosInstance;
 
-  constructor(private config: UniFiConfig) {
+  constructor(config: UniFiConfig) {
     this.client = axios.create({
       baseURL: config.accessUrl,
       timeout: 10000,

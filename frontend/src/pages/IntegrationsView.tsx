@@ -149,7 +149,7 @@ export default function IntegrationsView() {
   return (
     <div className="space-y-6">
       <div className="flex justify-between items-center">
-        <h1 className="text-3xl font-bold text-foreground">Integrations</h1>
+        <h1 className="text-xl font-semibold text-foreground">Integrations</h1>
         <div className="flex items-center gap-2">
           <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-success/10 text-success">
             <CheckCircle2 className="h-3 w-3 mr-1" />
