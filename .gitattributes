@@ -1,0 +1,52 @@
+# Line-ending policy.
+#
+# This repository is developed on Windows but DEPLOYED ON LINUX. With
+# core.autocrlf=true, Git rewrites text files to CRLF on checkout - which is
+# fine for source code, and fatal for shell scripts: Linux reads
+# "#!/usr/bin/env bash\r" and reports "bad interpreter", or chokes on
+# "$'\r': command not found" partway through.
+#
+# Everything the server executes or parses is pinned to LF here, so the
+# problem cannot come back on a fresh clone or a different machine.
+
+# Default: let Git handle text normally.
+* text=auto
+
+# --- Executed on Linux: must be LF ---
+*.sh            text eol=lf
+*.bash          text eol=lf
+*.mjs           text eol=lf
+*.cjs           text eol=lf
+
+# --- Parsed by Linux services: must be LF ---
+*.yml           text eol=lf
+*.yaml          text eol=lf
+*.conf          text eol=lf
+*.sql           text eol=lf
+Dockerfile      text eol=lf
+Dockerfile.*    text eol=lf
+.env.example    text eol=lf
+*.env.example   text eol=lf
+.dockerignore   text eol=lf
+
+# Entrypoints run inside containers.
+deploy/docker-entrypoint-*       text eol=lf
+deploy/*.sh                      text eol=lf
+scripts/*.sh                     text eol=lf
+scripts/*.mjs                    text eol=lf
+
+# --- Windows-only: keep CRLF ---
+*.ps1           text eol=crlf
+*.bat           text eol=crlf
+*.cmd           text eol=crlf
+
+# --- Binary: never touch ---
+*.png           binary
+*.jpg           binary
+*.jpeg          binary
+*.gif           binary
+*.ico           binary
+*.pdf           binary
+*.iso           binary
+*.gz            binary
+*.zip           binary

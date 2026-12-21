@@ -76,6 +76,17 @@ ssh "$TARGET" "
   mkdir -p ~/$REMOTE_DIR
   tar -xzf /tmp/energy-dash.tar.gz -C ~/$REMOTE_DIR
   rm -f /tmp/energy-dash.tar.gz
+
+  # Defensive: strip carriage returns from anything Linux executes or parses.
+  # .gitattributes should prevent CRLF ever reaching here, but a deploy from a
+  # machine checked out before that existed would otherwise fail with
+  # 'bad interpreter' - an error that gives no hint about line endings.
+  find ~/$REMOTE_DIR \\
+    \\( -name '*.sh' -o -name '*.mjs' -o -name '*.yml' -o -name '*.conf' \\
+       -o -name '*.sql' -o -name 'Dockerfile*' -o -name 'docker-entrypoint*' \\) \\
+    -not -path '*/node_modules/*' -print0 \\
+    | xargs -0 -r sed -i 's/\\r\$//'
+
   chmod +x ~/$REMOTE_DIR/deploy/*.sh ~/$REMOTE_DIR/scripts/*.sh 2>/dev/null || true
 "
 rm -f "$TMP_ARCHIVE"
