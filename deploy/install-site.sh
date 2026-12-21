@@ -187,6 +187,28 @@ fi
 chmod 644 "$CERT_DIR"/*.crt
 chmod 640 "$CERT_DIR"/*.key
 
+# Mosquitto drops privileges to uid 1883 after starting, so anything it reads
+# must be owned by that uid - not by root (which mosquitto_passwd produces,
+# since it runs in a root container) and not by the installing user.
+#
+# Getting this wrong fails in a confusing way: the broker logs
+# "Unable to open pwfile" and exits, the container restart-loops, and the
+# platform looks healthy because the backend and database are fine. Vending
+# is dead, but nothing says so.
+MOSQUITTO_UID=1883
+for file in "$PASSWD_FILE" "$CERT_DIR/ca.crt" "$CERT_DIR/server.crt" "$CERT_DIR/server.key"; do
+  [[ -f "$file" ]] || continue
+  if chown "$MOSQUITTO_UID:$MOSQUITTO_UID" "$file" 2>/dev/null; then
+    continue
+  fi
+  # Not running as root; ask for it rather than leaving a broken broker.
+  sudo chown "$MOSQUITTO_UID:$MOSQUITTO_UID" "$file" \
+    || warn "Could not chown $file to uid $MOSQUITTO_UID - the broker may fail to start"
+done
+chmod 600 "$PASSWD_FILE" 2>/dev/null || true
+[[ -f "$CERT_DIR/server.key" ]] && chmod 600 "$CERT_DIR/server.key"
+ok "broker credentials owned by uid $MOSQUITTO_UID (mosquitto)"
+
 # ---- 4. build and start ----------------------------------------------------
 say "Building images (first run takes a few minutes)"
 docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" build
@@ -237,6 +259,44 @@ if [[ "$SCHEMA_OK" != true ]]; then
      ./deploy/install-site.sh
 
    Note: -v DELETES the database volume. Safe on a new install, never on a live site."
+fi
+
+# ---- 4b. verify the broker is actually serving -----------------------------
+#
+# Without this the install reports success while the broker restart-loops: the
+# database and backend are healthy, the dashboard loads, and the only thing
+# that does not work is the one thing the property is paid for. Controllers
+# cannot connect, so no machine can ever be vended.
+say "Verifying the MQTT broker"
+
+BROKER_OK=false
+for attempt in $(seq 1 20); do
+  STATE="$(docker inspect --format '{{.State.Status}}' sabin-mqtt 2>/dev/null || echo missing)"
+  RESTARTS="$(docker inspect --format '{{.RestartCount}}' sabin-mqtt 2>/dev/null || echo 0)"
+
+  if [[ "$STATE" == "running" && "${RESTARTS:-0}" -lt 3 ]]; then
+    # Running is not the same as serving. Prove it accepts a connection.
+    if docker exec sabin-mqtt mosquitto_sub -h 127.0.0.1 -p 1883 \
+         -t '$SYS/broker/uptime' -C 1 -W 3 >/dev/null 2>&1; then
+      ok "broker accepting connections"
+      BROKER_OK=true
+      break
+    fi
+  fi
+  sleep 3
+done
+
+if [[ "$BROKER_OK" != true ]]; then
+  printf '\n'
+  warn "The MQTT broker is not serving (state: ${STATE:-unknown}, restarts: ${RESTARTS:-0})."
+  warn "Controllers cannot connect, so no machine can be vended."
+  printf '\n'
+  docker logs sabin-mqtt 2>&1 | grep -iE "error|unable|denied|terminating" | tail -5 | sed 's/^/       /'
+  printf '\n'
+  warn "Most common cause: config/mosquitto_passwd or the TLS key is not readable"
+  warn "by uid 1883, which mosquitto drops to after starting. Check with:"
+  warn "  ls -ln config/mosquitto_passwd config/certs/"
+  printf '\n'
 fi
 
 # ---- 5. wait for health ----------------------------------------------------
