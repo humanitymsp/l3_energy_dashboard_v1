@@ -97,6 +97,26 @@ fill_secret LAUNDRY_API_KEY
 
 chmod 600 "$ENV_FILE"
 
+# Validate BEFORE sourcing. `source` executes the file, so a malformed line
+# produces a bash error that names a word from the value rather than the
+# problem - e.g. "Community: command not found" for an unquoted site name.
+# These two checks turn that into something an operator can act on.
+if grep -qP '\r' "$ENV_FILE" 2>/dev/null || tr -cd '\r' < "$ENV_FILE" | grep -q .; then
+  warn "deploy/.env contains Windows line endings (CR), which bash cannot source."
+  tr -d '\r' < "$ENV_FILE" > "$ENV_FILE.tmp" && mv "$ENV_FILE.tmp" "$ENV_FILE"
+  chmod 600 "$ENV_FILE"
+  ok "stripped carriage returns from deploy/.env"
+fi
+
+UNQUOTED="$(grep -nE '^[A-Za-z_][A-Za-z0-9_]*=[^"'"'"']*[[:space:]]' "$ENV_FILE" || true)"
+if [[ -n "$UNQUOTED" ]]; then
+  printf '\n'
+  warn "These values contain spaces but are not quoted. Sourcing them would run"
+  warn "part of the value as a command:"
+  printf '%s\n' "$UNQUOTED" | sed 's/^/       /'
+  die "Wrap each value in double quotes, e.g. NAME=\"Some Value\", then re-run."
+fi
+
 # shellcheck disable=SC1090
 set -a; source "$ENV_FILE"; set +a
 
