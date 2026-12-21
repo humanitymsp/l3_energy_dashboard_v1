@@ -1,0 +1,413 @@
+# Laundry controller firmware - Waveshare ESP32-S3-(POE-)ETH-8DI-8RO
+#
+# ESPHome rather than hand-written C++, because ESPHome already solves the
+# tedious and bug-prone parts for this exact board: the W5500 Ethernet driver,
+# the PCA9554 I2C expander the relays hang off, OTA updates, and MQTT with TLS.
+# What remains is the laundry protocol itself, which is the part worth writing.
+#
+# Pin mapping is from the official ESPHome device page for this board, not
+# guessed:  https://devices.esphome.io/devices/waveshare-esp32-s3-eth-8di-8ro/
+# The relays are NOT on GPIOs - they are behind a PCA9554 expander at 0x20.
+#
+# ---------------------------------------------------------------------------
+# PROTOCOL  (matches backend/src/local/laundry/transport.ts)
+#
+#   publish    laundry/<id>/register   on boot - announces itself, unclaimed
+#   subscribe  laundry/<id>/vend/set   a vend command
+#   publish    laundry/<id>/vend/ack   accepted + pulses delivered, or rejected
+#   publish    laundry/<id>/state      digital inputs + heartbeat
+#
+# Two safety properties the server depends on:
+#
+#   1. The pulse train runs ON THE DEVICE. Driving 10 pulses as 20 remote
+#      commands would add network jitter, and a drop mid-train charges the
+#      resident without starting the machine.
+#   2. Expired commands are REFUSED. Vend commands are published retain=false,
+#      but expires_at is the second line of defence - a replayed or delayed
+#      command must not hand out a free cycle.
+# ---------------------------------------------------------------------------
+
+substitutions:
+  # Must match laundry_controllers.mqtt_client_id in the database.
+  controller_id: "sabin-ctrl-1"
+  friendly: "Sabin Laundry Controller 1"
+  firmware_version: "1.0.0"
+
+esphome:
+  name: ${controller_id}
+  friendly_name: ${friendly}
+  min_version: 2025.5.0
+  name_add_mac_suffix: false
+  on_boot:
+    priority: -100
+    then:
+      # Relays must be known-open after any reboot. A relay that powers up
+      # closed would look like a coin insertion to the machine.
+      - lambda: |-
+          id(relay1).turn_off(); id(relay2).turn_off();
+          id(relay3).turn_off(); id(relay4).turn_off();
+          id(relay5).turn_off(); id(relay6).turn_off();
+          id(relay7).turn_off(); id(relay8).turn_off();
+      - script.execute: announce_self
+
+esp32:
+  board: esp32s3box
+  flash_size: 16MB
+  framework:
+    type: arduino
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+  level: INFO
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+# Ethernet only - wired is a requirement for this deployment, and ESPHome
+# cannot run Ethernet and WiFi simultaneously.
+ethernet:
+  type: W5500
+  clk_pin: GPIO15
+  mosi_pin: GPIO13
+  miso_pin: GPIO14
+  cs_pin: GPIO16
+  interrupt_pin: GPIO12
+
+# Vend expiry is enforced against real time, so the clock matters. Without
+# NTP every command would look expired or none would.
+time:
+  - platform: sntp
+    id: clock
+    servers:
+      - !secret ntp_server
+    on_time_sync:
+      then:
+        - pcf85063.write_time
+  - platform: pcf85063
+    id: rtc
+
+i2c:
+  sda: GPIO42
+  scl: GPIO41
+  scan: false
+  frequency: 100kHz
+  id: i2cbus
+
+pca9554:
+  - id: relay_hub
+    address: 0x20
+
+mqtt:
+  broker: !secret mqtt_broker
+  port: 8883
+  username: !secret mqtt_username
+  password: !secret mqtt_password
+  client_id: ${controller_id}
+  # The site broker is TLS-only. The installer issues a self-signed CA, so the
+  # CA certificate must be embedded here; there is no public chain to trust.
+  certificate_authority: !secret mqtt_ca_cert
+  skip_cert_cn_check: true
+
+  # ESPHome's own discovery/state topics are off: this device speaks the
+  # laundry protocol, not Home Assistant's.
+  discovery: false
+  topic_prefix: null
+
+  birth_message:
+    topic: laundry/${controller_id}/state
+    payload: '{"online":true}'
+  # Retained, so the server learns about an unclean disconnect even if it was
+  # not listening at the time.
+  will_message:
+    topic: laundry/${controller_id}/state
+    payload: '{"online":false,"reason":"lwt"}'
+    retain: true
+
+  on_json_message:
+    - topic: laundry/${controller_id}/vend/set
+      then:
+        - script.execute:
+            id: handle_vend
+            command_id: !lambda 'return x["command_id"].as<std::string>();'
+            relay: !lambda 'return x["relay"].as<int>();'
+            pulses: !lambda 'return x["pulses"].as<int>();'
+            pulse_length_ms: !lambda 'return x["pulse_length_ms"] | 32;'
+            pulse_interval_ms: !lambda 'return x["pulse_interval_ms"] | 250;'
+            expires_at: !lambda |-
+              // Seconds since epoch. 0 means "no expiry supplied", which is
+              // treated as valid so a server that omits it still works.
+              return x["expires_at_epoch"] | 0;
+
+globals:
+  - id: vend_in_progress
+    type: bool
+    initial_value: 'false'
+
+script:
+  # ---- Registration ------------------------------------------------------
+  # Published on boot. The server records the controller as UNCLAIMED; it
+  # cannot vend until a human verifies its channel map against real wiring.
+  - id: announce_self
+    mode: single
+    then:
+      - mqtt.publish_json:
+          topic: laundry/${controller_id}/register
+          payload: |-
+            root["controller_id"] = "${controller_id}";
+            root["firmware"] = "${firmware_version}";
+            root["model"] = "ESP32-S3-ETH-8DI-8RO";
+            root["relay_count"] = 8;
+            root["input_count"] = 8;
+            root["ip"] = id(eth_ip).state;
+            root["mac"] = id(eth_mac).state;
+
+  # ---- Vend --------------------------------------------------------------
+  - id: handle_vend
+    mode: single          # a second vend cannot interleave with one in flight
+    parameters:
+      command_id: string
+      relay: int
+      pulses: int
+      pulse_length_ms: int
+      pulse_interval_ms: int
+      expires_at: int
+    then:
+      - lambda: |-
+          // ---- Refuse anything we should not act on -----------------------
+          const char *reject = nullptr;
+
+          if (id(vend_in_progress)) {
+            reject = "busy";
+          } else if (relay < 1 || relay > 8) {
+            reject = "relay out of range";
+          } else if (pulses < 1 || pulses > 40) {
+            // Upper bound is a safety limit: a corrupted or malicious command
+            // must not be able to hold the coin line closed indefinitely.
+            reject = "pulse count out of range";
+          } else if (expires_at > 0 && id(clock).now().is_valid() &&
+                     (int) id(clock).now().timestamp > expires_at) {
+            reject = "command expired";
+          }
+
+          if (reject != nullptr) {
+            ESP_LOGW("vend", "REFUSED %s: %s", command_id.c_str(), reject);
+            auto payload = json::build_json([&](JsonObject root) {
+              root["command_id"] = command_id;
+              root["status"] = "rejected";
+              root["error"] = reject;
+              root["pulses_delivered"] = 0;
+            });
+            id(mqtt_client)->publish("laundry/${controller_id}/vend/ack", payload, 1, false);
+            return;
+          }
+
+          id(vend_in_progress) = true;
+          ESP_LOGI("vend", "%s: relay %d x%d @ %dms/%dms",
+                   command_id.c_str(), relay, pulses, pulse_length_ms, pulse_interval_ms);
+
+          // ---- Drive the train locally -----------------------------------
+          // Blocking on purpose. 10 pulses at 250ms is 2.5 seconds, and the
+          // train must not be interrupted partway: a half-delivered train
+          // charges the resident for a machine that never starts.
+          switch_::Switch *target = nullptr;
+          switch (relay) {
+            case 1: target = id(relay1); break;
+            case 2: target = id(relay2); break;
+            case 3: target = id(relay3); break;
+            case 4: target = id(relay4); break;
+            case 5: target = id(relay5); break;
+            case 6: target = id(relay6); break;
+            case 7: target = id(relay7); break;
+            case 8: target = id(relay8); break;
+          }
+
+          int delivered = 0;
+          for (int i = 0; i < pulses; i++) {
+            target->turn_on();
+            delay(pulse_length_ms);
+            target->turn_off();
+            delivered++;
+            if (i < pulses - 1) {
+              delay(pulse_interval_ms - pulse_length_ms);
+            }
+            App.feed_wdt();
+          }
+
+          // Belt and braces: never leave a relay closed.
+          target->turn_off();
+          id(vend_in_progress) = false;
+
+          auto payload = json::build_json([&](JsonObject root) {
+            root["command_id"] = command_id;
+            root["status"] = "accepted";
+            root["pulses_delivered"] = delivered;
+            root["relay"] = relay;
+          });
+          id(mqtt_client)->publish("laundry/${controller_id}/vend/ack", payload, 1, false);
+          ESP_LOGI("vend", "%s: delivered %d pulses", command_id.c_str(), delivered);
+
+      - rtttl.play: "vend:d=16,o=6,b=200:c,e,g"
+
+  # ---- State -------------------------------------------------------------
+  - id: publish_state
+    mode: single
+    then:
+      - mqtt.publish_json:
+          topic: laundry/${controller_id}/state
+          payload: |-
+            root["controller_id"] = "${controller_id}";
+            root["online"] = true;
+            root["firmware"] = "${firmware_version}";
+            root["uptime_s"] = (int) (millis() / 1000);
+            JsonArray inputs = root["inputs"].to<JsonArray>();
+            inputs.add(id(di1).state); inputs.add(id(di2).state);
+            inputs.add(id(di3).state); inputs.add(id(di4).state);
+            inputs.add(id(di5).state); inputs.add(id(di6).state);
+            inputs.add(id(di7).state); inputs.add(id(di8).state);
+
+interval:
+  # Heartbeat. The server marks a controller offline after a few missed
+  # intervals and then refuses to sell cycles it cannot deliver.
+  - interval: 30s
+    then:
+      - script.execute: publish_state
+
+text_sensor:
+  - platform: ethernet_info
+    ip_address:
+      id: eth_ip
+      name: "IP address"
+    mac_address:
+      id: eth_mac
+      name: "MAC address"
+
+binary_sensor:
+  - platform: status
+    name: "Status"
+
+  # Digital inputs. These are how the server learns a machine ACTUALLY
+  # started - the only evidence that the resident got what they paid for.
+  # Any change publishes immediately rather than waiting for the heartbeat.
+  - platform: gpio
+    id: di1
+    name: "DI1"
+    pin: { number: GPIO4, mode: INPUT_PULLUP, inverted: true }
+    filters: [delayed_on_off: 50ms]
+    on_state: { then: [script.execute: publish_state] }
+
+  - platform: gpio
+    id: di2
+    name: "DI2"
+    pin: { number: GPIO5, mode: INPUT_PULLUP, inverted: true }
+    filters: [delayed_on_off: 50ms]
+    on_state: { then: [script.execute: publish_state] }
+
+  - platform: gpio
+    id: di3
+    name: "DI3"
+    pin: { number: GPIO6, mode: INPUT_PULLUP, inverted: true }
+    filters: [delayed_on_off: 50ms]
+    on_state: { then: [script.execute: publish_state] }
+
+  - platform: gpio
+    id: di4
+    name: "DI4"
+    pin: { number: GPIO7, mode: INPUT_PULLUP, inverted: true }
+    filters: [delayed_on_off: 50ms]
+    on_state: { then: [script.execute: publish_state] }
+
+  - platform: gpio
+    id: di5
+    name: "DI5"
+    pin: { number: GPIO8, mode: INPUT_PULLUP, inverted: true }
+    filters: [delayed_on_off: 50ms]
+    on_state: { then: [script.execute: publish_state] }
+
+  - platform: gpio
+    id: di6
+    name: "DI6"
+    pin: { number: GPIO9, mode: INPUT_PULLUP, inverted: true }
+    filters: [delayed_on_off: 50ms]
+    on_state: { then: [script.execute: publish_state] }
+
+  - platform: gpio
+    id: di7
+    name: "DI7"
+    pin: { number: GPIO10, mode: INPUT_PULLUP, inverted: true }
+    filters: [delayed_on_off: 50ms]
+    on_state: { then: [script.execute: publish_state] }
+
+  - platform: gpio
+    id: di8
+    name: "DI8"
+    pin: { number: GPIO11, mode: INPUT_PULLUP, inverted: true }
+    filters: [delayed_on_off: 50ms]
+    on_state: { then: [script.execute: publish_state] }
+
+# Relays behind the PCA9554 expander. Marked internal: they must only ever be
+# driven by the vend script, never toggled directly from a dashboard - an
+# arbitrary toggle is an unaccounted free cycle.
+switch:
+  - platform: gpio
+    id: relay1
+    internal: true
+    pin: { pca9554: relay_hub, number: 0, mode: { output: true } }
+  - platform: gpio
+    id: relay2
+    internal: true
+    pin: { pca9554: relay_hub, number: 1, mode: { output: true } }
+  - platform: gpio
+    id: relay3
+    internal: true
+    pin: { pca9554: relay_hub, number: 2, mode: { output: true } }
+  - platform: gpio
+    id: relay4
+    internal: true
+    pin: { pca9554: relay_hub, number: 3, mode: { output: true } }
+  - platform: gpio
+    id: relay5
+    internal: true
+    pin: { pca9554: relay_hub, number: 4, mode: { output: true } }
+  - platform: gpio
+    id: relay6
+    internal: true
+    pin: { pca9554: relay_hub, number: 5, mode: { output: true } }
+  - platform: gpio
+    id: relay7
+    internal: true
+    pin: { pca9554: relay_hub, number: 6, mode: { output: true } }
+  - platform: gpio
+    id: relay8
+    internal: true
+    pin: { pca9554: relay_hub, number: 7, mode: { output: true } }
+
+output:
+  - platform: ledc
+    id: buzzer
+    pin: { number: GPIO46, ignore_strapping_warning: true }
+
+rtttl:
+  output: buzzer
+  id: rtttl_buzzer
+  gain: 20%
+
+light:
+  - platform: esp32_rmt_led_strip
+    id: rgb_led
+    rgb_order: RGB
+    chipset: WS2812
+    pin: GPIO38
+    num_leds: 1
+    name: "Status LED"
+
+button:
+  - platform: restart
+    name: "Restart"
+    entity_category: config
+  - platform: safe_mode
+    name: "Safe Mode"
+    entity_category: config
