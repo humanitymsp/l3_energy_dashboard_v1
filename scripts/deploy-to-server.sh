@@ -83,7 +83,8 @@ ssh "$TARGET" "
   # 'bad interpreter' - an error that gives no hint about line endings.
   find ~/$REMOTE_DIR \\
     \\( -name '*.sh' -o -name '*.mjs' -o -name '*.yml' -o -name '*.conf' \\
-       -o -name '*.sql' -o -name 'Dockerfile*' -o -name 'docker-entrypoint*' \\) \\
+       -o -name '*.sql' -o -name 'Dockerfile*' -o -name 'docker-entrypoint*' \\
+       -o -name '*.env*' -o -name '.env*' \\) \\
     -not -path '*/node_modules/*' -print0 \\
     | xargs -0 -r sed -i 's/\\r\$//'
 

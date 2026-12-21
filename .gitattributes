@@ -25,8 +25,15 @@
 *.sql           text eol=lf
 Dockerfile      text eol=lf
 Dockerfile.*    text eol=lf
-.env.example    text eol=lf
-*.env.example   text eol=lf
+# Env templates are COPIED to become deploy/.env, which Docker Compose and
+# bash both read. A CRLF here propagates into the live config and surfaces as
+# "$'\r': command not found" while sourcing it.
+#
+# Matched broadly on purpose: the earlier pattern "*.env.example" did not match
+# ".env.site.example", because that ends in ".site.example". The glob below
+# catches every variation.
+*.env*          text eol=lf
+.env*           text eol=lf
 .dockerignore   text eol=lf
 
 # Entrypoints run inside containers.

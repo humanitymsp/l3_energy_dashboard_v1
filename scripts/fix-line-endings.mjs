@@ -26,7 +26,10 @@ function isTarget(name) {
     NAMES.includes(name) ||
     name.startsWith('Dockerfile') ||
     name.startsWith('docker-entrypoint') ||
-    name.endsWith('.env.example')
+    // Any env file or template. Checked with includes() rather than a suffix
+    // match because '.env.site.example' does not end in '.env.example' - the
+    // mistake that let a CRLF template through and broke a live install.
+    name.includes('.env')
   );
 }
 
