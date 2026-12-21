@@ -31,6 +31,7 @@ const PAGES: Page[] = [
   { slug: 'backup', title: 'Backup and recovery', group: 'Administration', file: '07-backup-recovery.md' },
   { slug: 'troubleshooting', title: 'Troubleshooting', group: 'Operations', file: '08-troubleshooting.md' },
   { slug: 'commissioning', title: 'Commissioning a property', group: 'Operations', file: '09-new-site.md' },
+  { slug: 'bench', title: 'Bench setup (no router)', group: 'Operations', file: '12-bench-setup.md' },
   { slug: 'reference', title: 'Reference', group: 'Operations', file: '10-reference.md' },
 ];
 

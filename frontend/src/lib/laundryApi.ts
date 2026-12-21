@@ -248,6 +248,9 @@ export interface PayResult {
 }
 
 export const laundryApi = {
+  /** Generic escape hatch for endpoints that need no special shaping. */
+  raw: <T,>(method: string, path: string, body?: unknown) => request<T>(method, path, body),
+
   getOverview: (propertyId?: string) =>
     request<LaundryOverview>('GET', `/overview${propertyId ? `?propertyId=${propertyId}` : ''}`),
 
@@ -329,5 +332,50 @@ export const laundryApi = {
     request<{ status: string; message: string; cycle_started: boolean; refunded: boolean }>(
       'GET',
       `/public/vend/${encodeURIComponent(commandId)}`
+    ),
+};
+
+// ---- Commissioning --------------------------------------------------------
+
+export interface CommissioningStep {
+  key: string;
+  title: string;
+  detail: string;
+  kind: 'derived' | 'manual';
+  complete: boolean;
+  progress?: string;
+  blocking?: boolean;
+  completedAt?: string;
+  completedBy?: string;
+  note?: string;
+  action?: { label: string; to: string };
+}
+
+export interface CommissioningStatus {
+  propertyId: string;
+  propertyExternalId: string;
+  propertyName: string;
+  steps: CommissioningStep[];
+  complete: number;
+  total: number;
+  nextAction: string;
+}
+
+export const commissioningApi = {
+  list: () =>
+    laundryApi.raw<{ sites: Array<{ externalId: string; name: string; complete: number; total: number; nextAction: string }> }>(
+      'GET',
+      '/commissioning'
+    ),
+  get: (propertyExternalId: string) =>
+    laundryApi.raw<{ status: CommissioningStatus }>(
+      'GET',
+      `/commissioning/${encodeURIComponent(propertyExternalId)}`
+    ),
+  setStep: (propertyExternalId: string, stepKey: string, completed: boolean, note?: string) =>
+    laundryApi.raw<{ ok: boolean }>(
+      'POST',
+      `/commissioning/${encodeURIComponent(propertyExternalId)}/${stepKey}`,
+      { completed, note }
     ),
 };

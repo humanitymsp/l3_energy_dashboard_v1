@@ -20,8 +20,10 @@ import {
   ProvisionReport,
   SiteTemplate,
   VendRecord,
+  commissioningApi,
   laundryApi,
 } from '../lib/laundryApi';
+import Commissioning from '../components/Commissioning';
 
 type Tab = 'machines' | 'controllers' | 'activity' | 'locations';
 
@@ -756,16 +758,52 @@ function LocationsTab({ onProvisioned }: { onProvisioned: () => void }) {
     building_name: '',
     stack_count: 16,
   });
+  // Identifiers are derived from the property name until someone edits them
+  // by hand. Asking an operator to invent a machine identifier is asking for
+  // a typo that ends up printed on 32 labels.
+  const [idsTouched, setIdsTouched] = useState(false);
+
+  function setPropertyName(name: string) {
+    const slug = name
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .split('-')
+      .filter(Boolean)[0] || '';
+    setForm((prev) => ({
+      ...prev,
+      property_name: name,
+      ...(idsTouched ? {} : { site_code: slug, property_id: slug ? `PROP-${slug}` : '' }),
+    }));
+  }
   const [preview, setPreview] = useState<ProvisionReport | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<ProvisionReport | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const [sites, setSites] = useState<
+    Array<{ externalId: string; name: string; complete: number; total: number; nextAction: string }>
+  >([]);
+
   useEffect(() => {
     laundryApi.getTemplates().then(setTemplates).catch(() => setTemplates([]));
-  }, []);
+    commissioningApi
+      .list()
+      .then((r: { sites: typeof sites }) => setSites(r.sites))
+      .catch(() => setSites([]));
+  }, [result]);
 
   const template = templates.find((t) => t.id === form.template_id);
+
+  // The backend already works out how many cabinets one controller can serve
+  // and WHY it is limited (digital inputs, not relays - per-drum feedback needs
+  // two inputs per cabinet, so an 8-input board covers four cabinets even
+  // though its relays could drive eight). Reuse that rather than recomputing
+  // it here, where the two could drift apart.
+  const cabinetsPerController = template?.capacity.capacity ?? 4;
+  const limitedBy = template?.capacity.limitedBy ?? 'digital inputs';
+  const controllersNeeded = Math.max(1, Math.ceil((form.stack_count || 0) / cabinetsPerController));
+  const drums = (form.stack_count || 0) * 2;
 
   async function run(dryRun: boolean) {
     setSubmitting(true);
@@ -791,6 +829,24 @@ function LocationsTab({ onProvisioned }: { onProvisioned: () => void }) {
 
   return (
     <div className="space-y-4">
+      {/* Existing sites first: the common case is checking on a turn-up in
+          progress, not starting a new one. */}
+      {sites.length > 0 && (
+        <div className="space-y-3">
+          {sites.map((site) => (
+            <div key={site.externalId}>
+              <div className="flex items-baseline justify-between gap-3 mb-1.5">
+                <h3 className="text-sm font-medium text-foreground">{site.name}</h3>
+                <span className="text-[11px] font-mono text-muted-foreground">
+                  {site.externalId}
+                </span>
+              </div>
+              <Commissioning propertyExternalId={site.externalId} />
+            </div>
+          ))}
+        </div>
+      )}
+
       <div className="bg-card border border-border rounded-xl p-5">
         <h3 className="text-sm font-semibold text-foreground mb-1 flex items-center gap-2">
           <MapPin className="h-4 w-4 text-primary" />
@@ -800,6 +856,41 @@ function LocationsTab({ onProvisioned }: { onProvisioned: () => void }) {
           Creates the property, controllers, cabinets, drums, QR identifiers and the full channel
           map from a template — so every site is configured identically.
         </p>
+
+        {/* Shown live as the cabinet count changes, because this is what
+            decides the hardware order - and the input constraint is not
+            obvious from the board's spec sheet. */}
+        {form.stack_count > 0 && (
+          <div className="mb-4 border border-border rounded-md bg-muted/30 px-3 py-2.5">
+            <div className="text-[11px] uppercase tracking-wider text-muted-foreground mb-1.5">
+              This will create
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
+              <div>
+                <div className="font-semibold text-foreground">{form.stack_count}</div>
+                <div className="text-[11px] text-muted-foreground">cabinets</div>
+              </div>
+              <div>
+                <div className="font-semibold text-foreground">{drums}</div>
+                <div className="text-[11px] text-muted-foreground">drums / QR codes</div>
+              </div>
+              <div>
+                <div className="font-semibold text-foreground">{controllersNeeded}</div>
+                <div className="text-[11px] text-muted-foreground">controllers</div>
+              </div>
+              <div>
+                <div className="font-semibold text-foreground font-mono text-xs">
+                  {form.site_code ? `${form.site_code}-001-W` : '-'}
+                </div>
+                <div className="text-[11px] text-muted-foreground">first QR code</div>
+              </div>
+            </div>
+            <p className="text-[11px] text-muted-foreground mt-2">
+              {cabinetsPerController} cabinets per controller, limited by{' '}
+              <strong className="text-foreground">{limitedBy}</strong>.
+            </p>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           <label className="text-xs text-muted-foreground">
@@ -821,7 +912,10 @@ function LocationsTab({ onProvisioned }: { onProvisioned: () => void }) {
             Site code (QR prefix)
             <input
               value={form.site_code}
-              onChange={(e) => setForm({ ...form, site_code: e.target.value.toUpperCase() })}
+              onChange={(e) => {
+                setIdsTouched(true);
+                setForm({ ...form, site_code: e.target.value.toUpperCase() });
+              }}
               placeholder="SABIN2"
               className="mt-1 w-full px-3 py-2 border border-border rounded-lg bg-background text-foreground text-sm font-mono"
             />
@@ -831,7 +925,10 @@ function LocationsTab({ onProvisioned }: { onProvisioned: () => void }) {
             Property id
             <input
               value={form.property_id}
-              onChange={(e) => setForm({ ...form, property_id: e.target.value })}
+              onChange={(e) => {
+                setIdsTouched(true);
+                setForm({ ...form, property_id: e.target.value });
+              }}
               placeholder="PROP-SABIN2"
               className="mt-1 w-full px-3 py-2 border border-border rounded-lg bg-background text-foreground text-sm font-mono"
             />
@@ -841,7 +938,7 @@ function LocationsTab({ onProvisioned }: { onProvisioned: () => void }) {
             Property name
             <input
               value={form.property_name}
-              onChange={(e) => setForm({ ...form, property_name: e.target.value })}
+              onChange={(e) => setPropertyName(e.target.value)}
               className="mt-1 w-full px-3 py-2 border border-border rounded-lg bg-background text-foreground text-sm"
             />
           </label>

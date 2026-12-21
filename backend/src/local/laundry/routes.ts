@@ -8,6 +8,8 @@
 import { randomUUID } from 'crypto';
 import express, { NextFunction, Request, Response, Router } from 'express';
 import { Logger } from '@aws-lambda-powertools/logger';
+import * as commissioning from './commissioning';
+import { getStatus as getDemoStatus } from '../demo';
 import * as queries from './queries';
 import * as admin from './admin';
 import * as credits from './credits';
@@ -518,6 +520,46 @@ export function createLaundryRouter(): Router {
         createdBy: str(req.body.created_by) || 'admin',
       });
       res.json({ balance_cents: result.balanceAfterCents, transaction_id: result.txn.id });
+    })
+  );
+
+  // ---- Commissioning -----------------------------------------------------
+
+  router.get(
+    '/commissioning',
+    requireApiKey,
+    handle(async (_req, res) => {
+      res.json({ sites: await commissioning.listSites() });
+    })
+  );
+
+  router.get(
+    '/commissioning/:propertyExternalId',
+    requireApiKey,
+    handle(async (req, res) => {
+      const status = await commissioning.getStatus(req.params.propertyExternalId);
+
+      // The readiness check is the authority on go-live; fold its verdict in
+      // rather than duplicating the logic here where the two could disagree.
+      const demoStatus = await getDemoStatus();
+      const readinessPassed = demoStatus.readiness.every((check) => check.ok);
+
+      res.json({ status: commissioning.applyReadiness(status, readinessPassed) });
+    })
+  );
+
+  router.post(
+    '/commissioning/:propertyExternalId/:stepKey',
+    requireApiKey,
+    handle(async (req, res) => {
+      await commissioning.setStep({
+        propertyExternalId: req.params.propertyExternalId,
+        stepKey: req.params.stepKey,
+        completed: req.body?.completed !== false,
+        note: req.body?.note,
+        actor: req.user?.email || 'api-key',
+      });
+      res.json({ ok: true });
     })
   );
 

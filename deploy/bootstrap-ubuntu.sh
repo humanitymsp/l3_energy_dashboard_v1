@@ -42,6 +42,22 @@ apt-get install -y -qq \
   apt-listchanges jq htop >/dev/null
 ok "base packages installed"
 
+# Node is needed on the HOST, not just in the container: generate-keys.mjs
+# creates deploy/.env before any container exists, and find-devices.mjs /
+# audit.mjs are run by hand during commissioning and troubleshooting.
+say "Node.js (for the key generator and operational scripts)"
+if command -v node >/dev/null 2>&1; then
+  ok "node $(node --version) already installed"
+else
+  apt-get install -y -qq nodejs >/dev/null
+  if command -v node >/dev/null 2>&1; then
+    ok "node $(node --version) installed"
+  else
+    warn "Could not install nodejs. Generate secrets on another machine and copy"
+    warn "deploy/.env across, or install Node manually."
+  fi
+fi
+
 say "Time synchronisation (chrony)"
 systemctl enable --now chrony >/dev/null 2>&1 || systemctl enable --now chronyd >/dev/null 2>&1 || true
 ok "chrony enabled - vend expiry depends on an accurate clock"
