@@ -81,7 +81,7 @@ ethernet:
 # NTP every command would look expired or none would.
 time:
   - platform: sntp
-    id: clock
+    id: site_time
     servers:
       - !secret ntp_server
     on_time_sync:
@@ -102,6 +102,10 @@ pca9554:
     address: 0x20
 
 mqtt:
+  # Explicit ID so the vend script can publish acknowledgements directly from
+  # a lambda - mqtt.publish_json actions cannot be used there, because the ack
+  # has to be sent from inside the same blocking block that drives the pulses.
+  id: mqtt_client
   broker: !secret mqtt_broker
   port: 8883
   username: !secret mqtt_username
@@ -188,8 +192,8 @@ script:
             // Upper bound is a safety limit: a corrupted or malicious command
             // must not be able to hold the coin line closed indefinitely.
             reject = "pulse count out of range";
-          } else if (expires_at > 0 && id(clock).now().is_valid() &&
-                     (int) id(clock).now().timestamp > expires_at) {
+          } else if (expires_at > 0 && id(site_time).now().is_valid() &&
+                     (int) id(site_time).now().timestamp > expires_at) {
             reject = "command expired";
           }
 
