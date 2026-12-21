@@ -173,7 +173,16 @@ CREATE INDEX idx_device_mappings_integration_id ON device_mappings(integration_i
 
 -- Sensor readings table (time-series data)
 CREATE TABLE sensor_readings (
-  id BIGSERIAL PRIMARY KEY,
+  -- The primary key MUST include `timestamp`. TimescaleDB requires the
+  -- partitioning column to be part of every unique index, so a key on `id`
+  -- alone makes create_hypertable() below fail with "cannot create a unique
+  -- index without the column timestamp" - which aborts this entire script and
+  -- leaves a half-built database.
+  --
+  -- This does not show up in local development, where there is no TimescaleDB
+  -- extension and the hypertable block is skipped. It only appears on a real
+  -- site server.
+  id BIGSERIAL,
   timestamp TIMESTAMP WITH TIME ZONE NOT NULL,
   property_id UUID NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
   building_id UUID REFERENCES buildings(id) ON DELETE CASCADE,
@@ -184,7 +193,8 @@ CREATE TABLE sensor_readings (
   status reading_status DEFAULT 'ok',
   source integration_type NOT NULL,
   raw_payload JSONB,
-  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+  PRIMARY KEY (id, timestamp)
 );
 
 CREATE INDEX idx_sensor_readings_timestamp ON sensor_readings(timestamp DESC);

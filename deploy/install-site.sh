@@ -196,6 +196,49 @@ say "Starting the stack"
 docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d
 ok "containers started"
 
+# ---- 4a. verify the schema actually built ----------------------------------
+#
+# schema.sql runs from docker-entrypoint-initdb.d, and that only happens once,
+# on an EMPTY data directory. If a statement fails partway through, PostgreSQL
+# keeps whatever was created, exits, and on the next start reports
+# "Skipping initialization" - so the database is permanently half-built and the
+# only symptom is an unhealthy container with no obvious cause.
+#
+# Checking the table count here turns that into a clear, actionable error.
+say "Verifying the database schema"
+
+EXPECTED_TABLES=30
+SCHEMA_OK=false
+
+for attempt in $(seq 1 30); do
+  TABLE_COUNT="$(docker exec "${DB_CONTAINER:-sabin-db}" psql -U "${DB_USER:-postgres}" \
+    -d "${DB_NAME:-energy_dashboard}" -tAc \
+    "SELECT count(*) FROM information_schema.tables WHERE table_schema='public'" 2>/dev/null || echo 0)"
+
+  if [[ "${TABLE_COUNT:-0}" -ge "$EXPECTED_TABLES" ]]; then
+    ok "$TABLE_COUNT tables present"
+    SCHEMA_OK=true
+    break
+  fi
+  sleep 2
+done
+
+if [[ "$SCHEMA_OK" != true ]]; then
+  printf '\n'
+  warn "The database has only ${TABLE_COUNT:-0} tables; expected at least $EXPECTED_TABLES."
+  warn "schema.sql failed partway through initialisation. Because initdb scripts"
+  warn "only run on an empty data directory, this cannot be repaired in place."
+  printf '\n'
+  warn "The failing statement is in the PostgreSQL log:"
+  docker logs "${DB_CONTAINER:-sabin-db}" 2>&1 | grep -iE "error|fatal" | head -5 | sed 's/^/       /'
+  printf '\n'
+  die "Fix schema.sql, then re-create the database:
+     docker compose --env-file deploy/.env -f deploy/docker-compose.site.yml down -v
+     ./deploy/install-site.sh
+
+   Note: -v DELETES the database volume. Safe on a new install, never on a live site."
+fi
+
 # ---- 5. wait for health ----------------------------------------------------
 say "Waiting for the backend to become healthy"
 
