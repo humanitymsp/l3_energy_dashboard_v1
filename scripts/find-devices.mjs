@@ -23,7 +23,8 @@ const ESPRESSIF = [
   'a0-20-a6', 'a4-7b-9d', 'a4-cf-12', 'ac-67-b2', 'b4-e6-2d', 'b8-f0-09',
   'bc-dd-c2', 'c4-4f-33', 'c8-2b-96', 'cc-50-e3', 'd8-a0-1d', 'd8-bf-c0',
   'dc-4f-22', 'e0-98-06', 'e8-68-e7', 'e8-db-84', 'ec-fa-bc', 'f0-08-d1',
-  'f4-cf-a2', 'fc-f5-c4',
+  'f4-cf-a2', 'fc-f5-c4', 'e8-f6-0a', 'd4-8a-fc', 'c0-4e-30', '48-27-e2',
+  '34-b7-da', '08-3a-f2', '10-97-bd', '18-8b-0e', '44-17-93', '54-32-04',
 ];
 
 // Ports that tell us what a responding host actually is.
@@ -35,6 +36,8 @@ const PROBES = [
   { port: 8883, label: 'MQTT over TLS' },
   { port: 4000, label: 'platform backend' },
   { port: 5432, label: 'PostgreSQL' },
+  { port: 3232, label: 'ESPHome OTA - this is a flashed controller' },
+  { port: 6053, label: 'ESPHome native API' },
 ];
 
 function detectSubnet() {
@@ -140,7 +143,10 @@ for (const [ip, mac] of found) {
 
   let guess = 'unknown';
   if (self) guess = 'this machine';
-  else if (isEsp) guess = 'ESP32 / Waveshare controller';
+  // Port 3232 is definitive: only ESPHome listens there. An OUI table is
+  // always incomplete, so prefer the behavioural signal.
+  else if (open.some((p) => p.port === 3232)) guess = 'Waveshare controller (ESPHome firmware)';
+  else if (isEsp) guess = 'ESP32 / Waveshare controller (stock firmware)';
   else if (open.some((p) => p.port === 22)) guess = 'Linux host - likely the mini server';
   else if (open.some((p) => p.port === 1883 || p.port === 8883)) guess = 'MQTT broker host';
 

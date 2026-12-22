@@ -63,6 +63,14 @@ psram:
 logger:
   level: INFO
 
+# Advertise on mDNS so the board is reachable by name after a DHCP lease
+# changes - which it does on every reflash. Without this, every OTA update
+# means scanning the segment to find where the controller moved to:
+#
+#   esphome run laundry-controller.yaml --device ${controller_id}.local
+mdns:
+  disabled: false
+
 ota:
   - platform: esphome
     password: !secret ota_password
