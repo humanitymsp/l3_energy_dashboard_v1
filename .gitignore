@@ -95,4 +95,6 @@ config/certs/
 
 # ESPHome secrets: contains the MQTT broker password and the OTA password.
 firmware/**/secrets.yaml
+firmware/**/secrets.yaml.*
+firmware/**/*.bak
 firmware/**/.esphome/
