@@ -129,6 +129,20 @@ mqtt:
   discovery: false
   topic_prefix: null
 
+  # With topic_prefix null and no Home Assistant API, there is otherwise NO
+  # remote logging path at all - 'esphome logs' fails with "no remote or local
+  # logging method configured", and diagnosing a controller means physically
+  # going to it with a USB cable. On a laundry room ceiling that is a real cost.
+  #
+  # Set explicitly rather than relying on the prefix, so logs land on a topic
+  # that fits the laundry namespace.
+  log_topic:
+    topic: laundry/${controller_id}/log
+    level: INFO
+    # Retain is deliberately off: a retained log line would be replayed to
+    # every subscriber on reconnect, which is noise, not history.
+    retain: false
+
   birth_message:
     topic: laundry/${controller_id}/state
     payload: '{"online":true}'
