@@ -192,6 +192,14 @@ script:
   - id: announce_self
     mode: single
     then:
+      # Logged explicitly: without this there is no way to tell from the device
+      # side whether registration was published, so a controller that never
+      # appears server-side gives you two suspects (board or server) instead
+      # of one.
+      - logger.log:
+          level: INFO
+          format: "Registering as %s on laundry/%s/register"
+          args: ['"${controller_id}"', '"${controller_id}"']
       - mqtt.publish_json:
           topic: laundry/${controller_id}/register
           payload: |-
