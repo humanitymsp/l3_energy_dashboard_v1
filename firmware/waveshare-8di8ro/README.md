@@ -88,16 +88,30 @@ Subsequent updates go over the network:
 esphome run laundry-controller.yaml --device sabin-ctrl-1.local
 ```
 
-## Per-controller settings
+## Per-controller settings — get this right first
 
-Each board needs a unique `controller_id` matching
-`laundry_controllers.mqtt_client_id` in the database:
+`controller_id` must match `laundry_controllers.mqtt_client_id` **exactly**.
+Provisioning generates these as `<sitecode>-ctrl-NN`, zero-padded, so a site
+code of `SABIN-001` gives `sabin-001-ctrl-01` — not `sabin-ctrl-1`.
+
+Read the real values off the server before flashing anything:
+
+```bash
+docker exec sabin-db psql -U postgres -d energy_dashboard   -c "SELECT mqtt_client_id, external_id, status FROM laundry_controllers ORDER BY external_id;"
+```
+
+Then set them per board:
 
 ```yaml
 substitutions:
-  controller_id: "sabin-ctrl-2"
-  friendly: "Sabin Laundry Controller 2"
+  controller_id: "sabin-001-ctrl-02"
+  friendly: "Sabin Laundry Controller 02"
 ```
+
+**A mismatch fails quietly.** The board connects, authenticates and publishes
+perfectly well; the server logs `State from unregistered controller` and the
+controller row stays `offline` forever. Nothing looks broken at either end,
+which makes it an expensive thing to debug on a ladder.
 
 ## Before touching a machine
 

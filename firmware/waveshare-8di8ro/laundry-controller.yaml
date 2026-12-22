@@ -28,9 +28,19 @@
 # ---------------------------------------------------------------------------
 
 substitutions:
-  # Must match laundry_controllers.mqtt_client_id in the database.
-  controller_id: "sabin-ctrl-1"
-  friendly: "Sabin Laundry Controller 1"
+  # MUST match laundry_controllers.mqtt_client_id exactly. Provisioning
+  # generates these as <sitecode>-ctrl-NN, zero-padded - so a site code of
+  # SABIN-001 produces sabin-001-ctrl-01, not sabin-ctrl-1.
+  #
+  # Get the real value from the server before flashing:
+  #   docker exec sabin-db psql -U postgres -d energy_dashboard \
+  #     -c "SELECT mqtt_client_id, external_id FROM laundry_controllers ORDER BY external_id;"
+  #
+  # A mismatch is quiet and confusing: the board connects, publishes happily,
+  # and the server logs "State from unregistered controller" while the
+  # controller row sits there permanently offline.
+  controller_id: "sabin-001-ctrl-01"
+  friendly: "Sabin Laundry Controller 01"
   firmware_version: "1.0.0"
 
 esphome:
