@@ -90,14 +90,31 @@ services:
     restart: unless-stopped
     logging: *default-logging
     stop_grace_period: 15s
+    environment:
+      TZ: ${SITE_TIMEZONE:-America/Los_Angeles}
+      # Consumed only by the healthcheck below.
+      MQTT_USERNAME: ${MQTT_USERNAME:-sabin}
+      MQTT_PASSWORD: ${MQTT_PASSWORD:?MQTT_PASSWORD must be set in deploy/.env}
     healthcheck:
       # mosquitto_sub against $SYS proves the broker is actually accepting
       # connections, not merely that the process exists.
-      test: ["CMD-SHELL", "mosquitto_sub -h 127.0.0.1 -p 1883 -t '$$SYS/broker/uptime' -C 1 -W 3 >/dev/null 2>&1 || exit 1"]
+      #
+      # It MUST authenticate: the config sets allow_anonymous false, so an
+      # unauthenticated probe is refused even when the broker is perfectly
+      # healthy. That marks the container unhealthy, autoheal restarts it, and
+      # the result is a broker cycling roughly every 80 seconds - every
+      # controller and the backend dropped repeatedly, while the broker log
+      # shows nothing wrong because nothing IS wrong with the broker.
+      test:
+        - CMD-SHELL
+        - >-
+          mosquitto_sub -h 127.0.0.1 -p 1883
+          -u "$$MQTT_USERNAME" -P "$$MQTT_PASSWORD"
+          -t '$$SYS/broker/uptime' -C 1 -W 3 >/dev/null 2>&1 || exit 1
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 15s
+      start_period: 20s
     labels:
       autoheal: "true"
     volumes:

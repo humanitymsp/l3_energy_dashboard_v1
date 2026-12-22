@@ -48,7 +48,7 @@ esphome:
           id(relay3).turn_off(); id(relay4).turn_off();
           id(relay5).turn_off(); id(relay6).turn_off();
           id(relay7).turn_off(); id(relay8).turn_off();
-      - script.execute: announce_self
+      # Registration is NOT published here - see mqtt.on_connect below.
 
 esp32:
   board: esp32s3box
@@ -130,6 +130,18 @@ mqtt:
     topic: laundry/${controller_id}/state
     payload: '{"online":false,"reason":"lwt"}'
     retain: true
+
+  # Registration must happen HERE, not on_boot. on_boot fires while Ethernet
+  # is still negotiating - MQTT does not connect for several seconds after
+  # setup() finishes - so a register published there goes nowhere and the
+  # server sees an endless stream of state from a controller it has never
+  # heard of.
+  #
+  # Re-announcing on every reconnect is intentional and harmless: registration
+  # is idempotent server-side, and it means a controller recovers its identity
+  # after a broker restart without needing a reboot.
+  on_connect:
+    - script.execute: announce_self
 
   on_json_message:
     - topic: laundry/${controller_id}/vend/set
